@@ -106,11 +106,11 @@ def rotate_weight_conv2d(weight: torch.Tensor, h_matrix: torch.Tensor, group_siz
 
 
 def _default_repo_root() -> str:
-    """Locate repo root by searching upward for native_convert_int8.py."""
+    """Directory that holds the ComfyUI-master reference checkout."""
     here = os.path.dirname(os.path.abspath(__file__))
     d = here
     for _ in range(8):
-        if os.path.isfile(os.path.join(d, "native_convert_int8.py")):
+        if os.path.isdir(os.path.join(d, "ComfyUI-master")):
             return d
         parent = os.path.dirname(d)
         if parent == d:

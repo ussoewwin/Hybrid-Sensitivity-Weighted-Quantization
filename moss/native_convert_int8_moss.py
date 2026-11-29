@@ -246,9 +246,7 @@ def _script_dir() -> str:
 def _repo_root() -> str:
     here = _script_dir()
     repo = os.path.normpath(os.path.join(here, ".."))
-    if os.path.isfile(os.path.join(repo, "native_convert_int8.py")) or os.path.isdir(
-        os.path.join(repo, "ComfyUI-master")
-    ):
+    if os.path.isdir(os.path.join(repo, "ComfyUI-master")):
         return repo
     return here
 

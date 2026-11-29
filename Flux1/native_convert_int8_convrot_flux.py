@@ -49,11 +49,11 @@ _HADAMARD_CACHE: dict[tuple[int, str, torch.dtype], torch.Tensor] = {}
 
 
 def _default_repo_root() -> str:
-    """Locate the repo root by walking up until native_convert_int8.py is found."""
+    """Directory that holds the ComfyUI-master reference checkout."""
     here = os.path.dirname(os.path.abspath(__file__))
     d = here
     for _ in range(8):
-        if os.path.isfile(os.path.join(d, "native_convert_int8.py")):
+        if os.path.isdir(os.path.join(d, "ComfyUI-master")):
             return d
         parent = os.path.dirname(d)
         if parent == d:
