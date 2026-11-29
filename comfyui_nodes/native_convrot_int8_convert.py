@@ -193,6 +193,54 @@ def _is_krea2_blacklisted(key: str) -> bool:
     return any(marker in key for marker in _KREA2_BLACKLIST)
 
 
+# MOSS-Image: no structure blacklist in its own converter
+# (moss/native_convert_int8_moss.py). What stays in the original precision is
+# anything outside the diffusion scope: the text encoder / conditioner / VAE
+# tensors, which share the file with the DiT. Same marker set as that converter.
+_MOSS_NON_DIFFUSION_MARKERS = (
+    "conditioner.",
+    "cond_stage_model.",
+    "text_encoders.",
+    "text_encoder.",
+    "text_encoder_2.",
+    "text_encoder_3.",
+    "text_model.",
+    "text_projection",
+    "logit_scale",
+    "clip_l.",
+    "clip_g.",
+    "t5xxl.",
+    "first_stage_model.",
+    "vae.",
+)
+
+
+def _is_moss_non_diffusion(key: str) -> bool:
+    return any(marker in key for marker in _MOSS_NON_DIFFUSION_MARKERS)
+
+
+def check_moss_signature(sd) -> str:
+    """Refuse anything that is not a MOSS-Image checkpoint.
+
+    Mirrors moss/native_convert_int8_moss.py and comfy.model_detection: the pair
+    shared_block_modulation.weight + layers.0.proj.ffn_up_gate.weight identifies
+    the moss_image family. Packing a different architecture under this label
+    would write metadata no loader can read, so the check is fatal.
+    """
+    for prefix in ("model.diffusion_model.", "diffusion_model.", ""):
+        if f"{prefix}shared_block_modulation.weight" in sd:
+            if f"{prefix}layers.0.proj.ffn_up_gate.weight" not in sd:
+                raise ValueError(
+                    "MOSS-Image signature incomplete: shared_block_modulation is "
+                    f"present but {prefix}layers.0.proj.ffn_up_gate.weight is missing"
+                )
+            return prefix
+    raise ValueError(
+        "Not a MOSS-Image checkpoint: shared_block_modulation.weight is missing "
+        "(checked model.diffusion_model. / diffusion_model. / root)"
+    )
+
+
 def _quantize_state_dict_krea2(
     sd,
     group_size,
@@ -301,7 +349,7 @@ def _quantize_state_dict(
     model_type: str = "Z Image",
     k2=None,
 ):
-    """In-memory ConvRot INT8 packing (supports Z Image, Qwen Image Edit, Krea2, SDXL)."""
+    """In-memory ConvRot INT8 packing (supports Z Image, Qwen Image Edit, Krea2, SDXL, SD1.5, MOSS-Image)."""
     if model_type == "Krea2":
         if k2 is None:
             k2 = _load_krea2_native_int8()
@@ -314,6 +362,13 @@ def _quantize_state_dict(
     n_linear = n_conv2d = n_plain = n_kept = 0
     is_sdxl = model_type == "SDXL"
     is_sd15 = model_type == "SD1.5"
+    if model_type == "MOSS-Image":
+        # Same rule as MOSS-Image's own converter (moss/native_convert_int8_moss.py):
+        # the family is identified by the shared_block_modulation.weight +
+        # layers.0.proj.ffn_up_gate.weight pair, no structure blacklist, and only
+        # diffusion-scope float matmul weights are packed. A checkpoint that fails
+        # the signature is refused instead of being packed blindly.
+        check_moss_signature(sd)
 
     for key, tensor in sd.items():
         # Drop embedded VAE (first_stage_model.*) for SD1.5/SDXL to minimize file size
@@ -321,6 +376,11 @@ def _quantize_state_dict(
             continue
 
         if model_type == "Qwen Image Edit" and _is_qwen_blacklisted(key):
+            new_sd[key] = tensor
+            n_kept += 1
+            continue
+
+        if model_type == "MOSS-Image" and _is_moss_non_diffusion(key):
             new_sd[key] = tensor
             n_kept += 1
             continue
@@ -685,7 +745,7 @@ class NativeConvRotInt8Quantize:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "model_type": (["Z Image", "Qwen Image Edit", "Krea2", "SDXL", "SD1.5"], {"default": "Z Image"}),
+                "model_type": (["Z Image", "Qwen Image Edit", "Krea2", "SDXL", "SD1.5", "MOSS-Image"], {"default": "Z Image"}),
                 "model": ("MODEL",),
                 "clip": ("CLIP",),
                 "benchmark_prompt": (
