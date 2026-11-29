@@ -55,11 +55,11 @@ except ImportError:
     sys.exit(1)
 
 def _default_repo_root() -> str:
-    """Locate the repo root by walking up until native_convert_int8.py is found."""
+    """Directory that holds the ComfyUI-master benchmark checkout."""
     here = os.path.dirname(os.path.abspath(__file__))
     d = here
     for _ in range(8):
-        if os.path.isfile(os.path.join(d, "native_convert_int8.py")):
+        if os.path.isdir(os.path.join(d, "ComfyUI-master")):
             return d
         parent = os.path.dirname(d)
         if parent == d:
@@ -69,17 +69,94 @@ def _default_repo_root() -> str:
 
 
 _REPO_ROOT = _default_repo_root()
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
 _BENCH_DIR = os.path.join(_REPO_ROOT, "benchmark")
 if _BENCH_DIR not in sys.path:
     sys.path.insert(0, _BENCH_DIR)
 
-from native_convert_int8 import (  # noqa: E402
-    build_hadamard,
-    convrot_group_size_for_features,
-    rotate_weight,
-)
+
+_DEFAULT_GROUPSIZE = 256
+_HADAMARD_CACHE = {}
+
+
+def build_hadamard(size: int, device: str = "cpu", dtype=None):
+    """Normalized regular Hadamard (power-of-4), same as comfy_kitchen ConvRot."""
+    if dtype is None:
+        dtype = torch.float32
+    key = (size, str(device), dtype)
+    if key in _HADAMARD_CACHE:
+        return _HADAMARD_CACHE[key]
+    if size < 4 or (size & (size - 1)) != 0 or math.log(size, 4) % 1 != 0:
+        raise ValueError(f"Regular Hadamard size must be a power of 4, got {size}")
+    h4 = torch.tensor([[1, 1, 1, -1], [1, 1, -1, 1], [1, -1, 1, 1], [-1, 1, 1, 1]],
+                      dtype=dtype, device=device)
+    h = h4
+    cur = 4
+    while cur < size:
+        h = torch.kron(h, h4)
+        cur *= 4
+    h = h / (size ** 0.5)
+    _HADAMARD_CACHE[key] = h
+    return h
+
+
+
+def convrot_group_size_for_features(n: int, preferred: int = _DEFAULT_GROUPSIZE):
+    """Largest power-of-4 group size <= preferred that divides n (or None)."""
+    if n < 4:
+        return None
+    gs = preferred
+    while gs >= 4:
+        if n % gs == 0 and math.log(gs, 4) % 1 == 0:
+            return gs
+        gs //= 4
+    return None
+
+
+def rotate_weight(weight: torch.Tensor, h_matrix: torch.Tensor, group_size: int):
+    """Offline Linear: W_rot = W @ H^T (group-wise), same as comfy_kitchen."""
+    out_features, in_features = weight.shape
+    if in_features % group_size != 0:
+        raise ValueError(
+            f"in_features {in_features} not divisible by group_size {group_size}"
+        )
+    group_count = in_features // group_size
+    grouped = weight.view(out_features, group_count, group_size)
+    return torch.matmul(
+        grouped, h_matrix.T.to(dtype=weight.dtype, device=weight.device)
+    ).reshape(weight.shape)
+
+
+def rotate_weight_conv2d(weight: torch.Tensor, h_matrix: torch.Tensor, group_size: int):
+    """Offline Conv2d: rotate along in_channels. weight (O, I, kH, kW)."""
+    if weight.ndim != 4:
+        raise ValueError(f"Conv2d weight must be 4D, got ndim={weight.ndim}")
+    out_c, in_c, k_h, k_w = weight.shape
+    flat = weight.permute(0, 2, 3, 1).contiguous().view(-1, in_c)
+    rot = rotate_weight(flat, h_matrix, group_size)
+    return rot.view(out_c, k_h, k_w, in_c).permute(0, 3, 1, 2).contiguous()
+
+
+
+
+_REPO_ROOT = _default_repo_root()
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+
+def _load_hswq_v30():
+    """Load quantize_sdxl_hswq_v3.0.py as a module (filename has a digit)."""
+    path = os.path.join(_REPO_ROOT, "quantize_sdxl_hswq_v3.0.py")
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"HSWQ V3.0 script not found: {path}")
+    spec = importlib.util.spec_from_file_location("quantize_sdxl_hswq_v3_0", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load module spec for {path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["quantize_sdxl_hswq_v3_0"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 
 
 # ---------------------------------------------------------------------------

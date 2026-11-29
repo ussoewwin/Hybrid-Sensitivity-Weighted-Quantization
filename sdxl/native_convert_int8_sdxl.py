@@ -123,6 +123,68 @@ from tqdm import tqdm
 _DEFAULT_GROUPSIZE = 256
 
 
+def build_hadamard(size: int, device: str = "cpu", dtype=None):
+    """Normalized regular Hadamard (power-of-4), same as comfy_kitchen ConvRot."""
+    if dtype is None:
+        dtype = torch.float32
+    key = (size, str(device), dtype)
+    if key in _HADAMARD_CACHE:
+        return _HADAMARD_CACHE[key]
+    if size < 4 or (size & (size - 1)) != 0 or math.log(size, 4) % 1 != 0:
+        raise ValueError(f"Regular Hadamard size must be a power of 4, got {size}")
+    h4 = torch.tensor([[1, 1, 1, -1], [1, 1, -1, 1], [1, -1, 1, 1], [-1, 1, 1, 1]],
+                      dtype=dtype, device=device)
+    h = h4
+    cur = 4
+    while cur < size:
+        h = torch.kron(h, h4)
+        cur *= 4
+    h = h / (size ** 0.5)
+    _HADAMARD_CACHE[key] = h
+    return h
+
+
+_HADAMARD_CACHE = {}
+
+
+def convrot_group_size_for_features(n: int, preferred: int = _DEFAULT_GROUPSIZE):
+    """Largest power-of-4 group size <= preferred that divides n (or None)."""
+    if n < 4:
+        return None
+    gs = preferred
+    while gs >= 4:
+        if n % gs == 0 and math.log(gs, 4) % 1 == 0:
+            return gs
+        gs //= 4
+    return None
+
+
+def rotate_weight(weight: torch.Tensor, h_matrix: torch.Tensor, group_size: int):
+    """Offline Linear: W_rot = W @ H^T (group-wise), same as comfy_kitchen."""
+    out_features, in_features = weight.shape
+    if in_features % group_size != 0:
+        raise ValueError(
+            f"in_features {in_features} not divisible by group_size {group_size}"
+        )
+    group_count = in_features // group_size
+    grouped = weight.view(out_features, group_count, group_size)
+    return torch.matmul(
+        grouped, h_matrix.T.to(dtype=weight.dtype, device=weight.device)
+    ).reshape(weight.shape)
+
+
+def rotate_weight_conv2d(weight: torch.Tensor, h_matrix: torch.Tensor, group_size: int):
+    """Offline Conv2d: rotate along in_channels. weight (O, I, kH, kW)."""
+    if weight.ndim != 4:
+        raise ValueError(f"Conv2d weight must be 4D, got ndim={weight.ndim}")
+    out_c, in_c, k_h, k_w = weight.shape
+    flat = weight.permute(0, 2, 3, 1).contiguous().view(-1, in_c)
+    rot = rotate_weight(flat, h_matrix, group_size)
+    return rot.view(out_c, k_h, k_w, in_c).permute(0, 3, 1, 2).contiguous()
+
+
+
+
 def _release_vram_before_bench(label: str = "post-convert") -> None:
     """Drop parent-process CUDA holdings before spawning the fidelity bench.
 
@@ -245,21 +307,6 @@ def _load_hswq_v30():
         raise ImportError(f"Cannot load module spec for {path}")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["quantize_sdxl_hswq_v3_0"] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def _load_native_convert_int8():
-    """Load sibling native_convert_int8.py for Hadamard / rotate_weight."""
-    path = os.path.join(_REPO_ROOT, "native_convert_int8.py")
-    if not os.path.isfile(path):
-        raise FileNotFoundError(f"native_convert_int8.py not found: {path}")
-    name = "native_convert_int8_for_simple"
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load module spec for {path}")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -489,19 +536,10 @@ def convert_to_int8(
     comfyui_to_diffusers_map = {}
     compute_int8_bias_delta = None
     h_matrix = None
-    rotate_weight = None
-    rotate_weight_conv2d = None
-    convrot_group_size_for_features = None
-    build_hadamard = None
     convrot_linear = 0
     convrot_conv2d = 0
 
     if enable_convrot:
-        nc = _load_native_convert_int8()
-        rotate_weight = nc.rotate_weight
-        rotate_weight_conv2d = nc.rotate_weight_conv2d
-        convrot_group_size_for_features = nc.convrot_group_size_for_features
-        build_hadamard = nc.build_hadamard
         print(
             f"  [ConvRot] FULL ON | Linear + Conv2d "
             f"(preferred groupsize={group_size}; adaptive power-of-4 divisor)"
