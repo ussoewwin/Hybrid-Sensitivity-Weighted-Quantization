@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.5.8
+
+**MOSS-Image native ConvRot INT8 is now available through the ComfyUI node** - the `Native ConvRot INT8 Quantize` node accepts `model_type = "MOSS-Image"` and applies the same rule as `moss/native_convert_int8_moss.py`: the `shared_block_modulation.weight` + `layers.0.proj.ffn_up_gate.weight` signature is required, no structure blacklist is used, and only diffusion-scope float matmul weights are packed while the text encoder and other non-diffusion tensors stay in their original dtype.
+
+- **The workflow:** a MOSS-Image workflow image was added at `png/moss_native_convrot_int8.png`, and `md/How to quantize MOSS-Image.md` now carries the ComfyUI section with installation, the sample workflow link and the node inputs.
+- **The node inputs:** model, Qwen3.5-9B CLIP at `CLIPType.MOSS_IMAGE`, optional VAE, group size 256, ConvRot ON, per-channel fallback and the post-save trajectory benchmark.
+- **The documentation scope:** the how-to describes native ConvRot INT8 only. Statements about an HSWQ loader being unnecessary were removed from the non-Z-Image guides, because that is a Z Image-specific result and HSWQ is not developed for MOSS-Image.
+
+Release notes: [v2.5.8](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization/releases/tag/v2.5.8)
+
 ## v2.5.7
 
 **The diag-impact scripts now accept a comma-separated seed list** - Flux1/diag_impact.py, sdxl/diag_impact_sdxl.py, Z_Image/diag_impact.py and sd1.5/measure_sd15_unet_contrib.py gained multi-seed support: the impact is the mean across the seeds, and the checkpoint keeps the per-seed scores, the per-seed rank and the pairwise Spearman rank correlation between seeds, plus the standard deviation, maximum and p95 of each layer.
