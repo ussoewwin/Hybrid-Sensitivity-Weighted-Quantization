@@ -4,7 +4,7 @@
   <img src="https://raw.githubusercontent.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization/main/icon.png" width="128">
 </p>
 
-High-fidelity **ConvRot INT8** (SDXL, Krea2, Qwen Image Edit, SD1.5, MOSS-Image) and **ConvRot NVFP4** (Z Image Turbo) quantization for diffusion models. HSWQ uses **sensitivity** and **importance** analysis instead of naive uniform cast. SD1.5 ships as a **trajectory-impact hybrid**: a measured per-layer trajectory impact ranks every ConvRot-eligible layer, the top-K stay FP16, and the rest go ConvRot INT8 (UNet only - CLIP untouched, VAE dropped).
+High-fidelity **ConvRot INT8** (SDXL, Krea2, Qwen Image Edit, SD1.5, MOSS-Image), **ConvRot NVFP4** (Z Image Turbo) and **Hybrid ConvRot W4A8** (Flux1) quantization for diffusion models. HSWQ uses **sensitivity** and **importance** analysis instead of naive uniform cast. SD1.5 ships as a **trajectory-impact hybrid**: a measured per-layer trajectory impact ranks every ConvRot-eligible layer, the top-K stay FP16, and the rest go ConvRot INT8 (UNet only - CLIP untouched, VAE dropped).
 
 ## Supported Models
 
