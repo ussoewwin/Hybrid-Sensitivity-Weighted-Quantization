@@ -3,7 +3,7 @@
 .model_type dropdown: Z Image / Qwen Image Edit / Krea2 / SDXL / SD1.5.
 SDXL follows sdxl/native_convert_int8_sdxl.py exactly:
   ConvRot (Linear+Conv2d) + per-channel pack for BOTH 2D and 4D
-  (n8.quantize_int8_channelwise == script pack_channelwise; the amax clamp in
+  (quantize_int8_channelwise == script pack_channelwise; the amax clamp in
   the script is an identity because amax is the per-channel max abs).
   Benchmark: integrated in-node traj bench, 25 deterministic seeds
   (42,137,849,...,4195820371), steps=25, cfg=7.0, dpmpp_2m/karras, 1024x1024,
@@ -25,9 +25,9 @@ Output layout:
     model.diffusion_model.<layer>.comfy_quant     uint8 JSON
     _quantization_metadata                        {"format_version":"1.0","layers":{...}}
 
-Repo layout: this package lives at <repo>/comfyui_nodes/ and reuses the pure
-quantization helpers in <repo>/native_convert_int8.py. The repo root is
-auto-detected by walking up from this package until that script is found.
+The ConvRot INT8 kernel (Hadamard, rotation, per-tensor / row-wise /
+per-channel packing) lives in this file: the node has no dependency on any
+other script in the repository.
 """
 from __future__ import annotations
 
@@ -45,46 +45,119 @@ import torch
 _N8 = None
 
 
-def _default_repo_root() -> str:
-    """Locate the repo root by walking up until native_convert_int8.py is found."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    d = here
-    for _ in range(8):
-        if os.path.isfile(os.path.join(d, "native_convert_int8.py")):
-            return d
-        parent = os.path.dirname(d)
-        if parent == d:
-            break
-        d = parent
-    return os.path.abspath(os.path.join(here, os.pardir))
+_DEFAULT_GROUPSIZE = 256
+_HADAMARD_CACHE: dict[tuple[int, str, object], object] = {}
 
 
-def _load_native_int8():
-    """Import native_convert_int8.py once (no side effects on import)."""
-    global _N8
-    if _N8 is not None:
-        return _N8
+def build_hadamard(
+    size: int,
+    device: str = "cpu",
+    dtype=None,
+):
+    """Normalized regular Hadamard (power-of-4), same as comfy_kitchen ConvRot."""
+    if dtype is None:
+        dtype = torch.float32
+    cache_key = (size, str(device), dtype)
+    if cache_key in _HADAMARD_CACHE:
+        return _HADAMARD_CACHE[cache_key]
+    if size < 4 or (size & (size - 1)) != 0 or math.log(size, 4) % 1 != 0:
+        raise ValueError(f"Regular Hadamard size must be a power of 4, got {size}")
+    h4 = torch.tensor(
+        [[1, 1, 1, -1], [1, 1, -1, 1], [1, -1, 1, 1], [-1, 1, 1, 1]],
+        dtype=dtype, device=device,
+    )
+    h_matrix = h4
+    current_size = 4
+    while current_size < size:
+        h_matrix = torch.kron(h_matrix, h4)
+        current_size *= 4
+    h_matrix = h_matrix / (size ** 0.5)
+    _HADAMARD_CACHE[cache_key] = h_matrix
+    return h_matrix
 
-    root = _default_repo_root()
-    path = os.path.join(root, "native_convert_int8.py")
-    if not os.path.isfile(path):
-        raise FileNotFoundError(
-            f"Quantization helpers not found: {path}. The node package must "
-            "live inside the Hybrid-Sensitivity-Weighted-Quantization clone."
+
+def convrot_group_size_for_features(n: int, preferred: int = _DEFAULT_GROUPSIZE):
+    """Largest power-of-4 group size <= preferred that divides n (or None)."""
+    if n < 4:
+        return None
+    gs = preferred
+    while gs >= 4:
+        if n % gs == 0 and math.log(gs, 4) % 1 == 0:
+            return gs
+        gs //= 4
+    return None
+
+
+def rotate_weight(weight, h_matrix, group_size: int):
+    """Offline Linear: W_rot = W @ H^T (group-wise), same as comfy_kitchen."""
+    out_features, in_features = weight.shape
+    if in_features % group_size != 0:
+        raise ValueError(
+            f"in_features {in_features} not divisible by group_size {group_size}"
         )
+    group_count = in_features // group_size
+    weight_grouped = weight.view(out_features, group_count, group_size)
+    return torch.matmul(
+        weight_grouped, h_matrix.T.to(dtype=weight.dtype, device=weight.device)
+    ).reshape(weight.shape)
 
-    try:
-        spec = importlib.util.spec_from_file_location("hswq_native_int8", path)
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["hswq_native_int8"] = mod
-        spec.loader.exec_module(mod)
-    except ImportError as e:
-        raise ImportError(
-            f"Failed to import {path}: {e}. "
-            "The helpers need torch, safetensors and tqdm in the ComfyUI env."
-        )
-    _N8 = mod
-    return mod
+
+def rotate_weight_conv2d(weight, h_matrix, group_size: int):
+    """Offline Conv2d: rotate along in_channels. weight (O, I, kH, kW)."""
+    if weight.ndim != 4:
+        raise ValueError(f"Conv2d weight must be 4D, got ndim={weight.ndim}")
+    out_c, in_c, k_h, k_w = weight.shape
+    flat = weight.permute(0, 2, 3, 1).contiguous().view(-1, in_c)
+    flat_rot = rotate_weight(flat, h_matrix, group_size)
+    return flat_rot.view(out_c, k_h, k_w, in_c).permute(0, 3, 1, 2).contiguous()
+
+
+def quantize_int8_tensorwise(w):
+    """Tensorwise INT8: scalar weight_scale (plain ComfyUI int8_tensorwise)."""
+    amax = max(w.abs().max().item(), 1e-6)
+    scale = torch.tensor(amax / 127.0, dtype=torch.float32)
+    q = (w / scale.item()).round().clamp(-127, 127).to(torch.int8)
+    return q, scale
+
+
+def quantize_int8_rowwise(w):
+    """Per-output-channel INT8 for Linear: weight_scale [out, 1]."""
+    abs_max = w.abs().amax(dim=-1, keepdim=True).float().clamp(min=1e-30)
+    scale = abs_max / 127.0
+    q = (w / scale.to(dtype=w.dtype)).round().clamp(-127, 127).to(torch.int8)
+    return q, scale.to(dtype=torch.float32)
+
+
+def quantize_int8_channelwise(w):
+    """Per-out-channel INT8 for Linear/Conv2d (broadcast-safe scale shape)."""
+    reduce_dims = tuple(range(1, w.dim()))
+    amax = torch.clamp(w.abs().amax(dim=reduce_dims).reshape(-1), min=1e-6)
+    scale = amax / 127.0
+    if w.dim() == 4:
+        scale_view = scale.view(-1, 1, 1, 1)
+    elif w.dim() == 2:
+        scale_view = scale.view(-1, 1)
+    else:
+        raise ValueError(f"unsupported weight ndim={w.dim()} for channelwise INT8")
+    q = (w / scale_view.to(dtype=w.dtype)).round().clamp(-127, 127).to(torch.int8)
+    return q, scale_view.to(dtype=torch.float32)
+
+
+def encode_comfy_quant(config: dict):
+    """Compact JSON bytes, same encoding as ComfyUI and the converters."""
+    return torch.tensor(
+        list(json.dumps(config, separators=(",", ":")).encode("utf-8")),
+        dtype=torch.uint8,
+    )
+
+
+def is_float_matmul_weight(key: str, tensor) -> bool:
+    """2D or higher float .weight tensors are the pack candidates."""
+    if not key.endswith(".weight"):
+        return False
+    if tensor.ndim < 2:
+        return False
+    return tensor.dtype in (torch.float16, torch.float32, torch.bfloat16)
 
 
 _K2_N8 = None
@@ -345,7 +418,6 @@ def _quantize_state_dict(
     group_size,
     enable_convrot,
     per_channel_int8,
-    n8,
     model_type: str = "Z Image",
     k2=None,
 ):
@@ -385,7 +457,7 @@ def _quantize_state_dict(
             n_kept += 1
             continue
 
-        if not n8._is_float_matmul_weight(key, tensor):
+        if not is_float_matmul_weight(key, tensor):
             new_sd[key] = tensor
             n_kept += 1
             continue
@@ -395,37 +467,37 @@ def _quantize_state_dict(
         conf = {"format": "int8_tensorwise"}
 
         if enable_convrot and tensor.ndim == 2:
-            gs = n8.convrot_group_size_for_features(w.shape[1], group_size)
+            gs = convrot_group_size_for_features(w.shape[1], group_size)
             if gs is not None:
-                h = n8.build_hadamard(gs, device="cpu")
-                w = n8.rotate_weight(w, h, gs)
+                h = build_hadamard(gs, device="cpu")
+                w = rotate_weight(w, h, gs)
                 # SDXL and SD1.5 pack ConvRot Linear per-channel (pack_channelwise).
-                q, scale = n8.quantize_int8_channelwise(w) if (is_sdxl or is_sd15) else n8.quantize_int8_rowwise(w)
+                q, scale = quantize_int8_channelwise(w) if (is_sdxl or is_sd15) else quantize_int8_rowwise(w)
                 conf = {"format": "int8_tensorwise", "convrot": True,
                         "convrot_groupsize": int(gs)}
                 n_linear += 1
             else:
-                q, scale = _plain_pack(w, per_channel_int8, n8)
+                q, scale = _plain_pack(w, per_channel_int8)
                 n_plain += 1
         elif enable_convrot and tensor.ndim == 4:
-            gs = n8.convrot_group_size_for_features(w.shape[1], group_size)
+            gs = convrot_group_size_for_features(w.shape[1], group_size)
             if gs is not None:
-                h = n8.build_hadamard(gs, device="cpu")
-                w = n8.rotate_weight_conv2d(w, h, gs)
-                q, scale = n8.quantize_int8_channelwise(w)
+                h = build_hadamard(gs, device="cpu")
+                w = rotate_weight_conv2d(w, h, gs)
+                q, scale = quantize_int8_channelwise(w)
                 conf = {"format": "int8_tensorwise", "convrot": True,
                         "convrot_groupsize": int(gs)}
                 n_conv2d += 1
             else:
-                q, scale = _plain_pack(w, per_channel_int8, n8)
+                q, scale = _plain_pack(w, per_channel_int8)
                 n_plain += 1
         else:
-            q, scale = _plain_pack(w, per_channel_int8, n8)
+            q, scale = _plain_pack(w, per_channel_int8)
             n_plain += 1
 
         new_sd[key] = q
         new_sd[f"{module_key}.weight_scale"] = scale
-        new_sd[f"{module_key}.comfy_quant"] = n8._encode_comfy_quant(conf)
+        new_sd[f"{module_key}.comfy_quant"] = encode_comfy_quant(conf)
         meta_layers[module_key] = dict(conf)
 
     return new_sd, meta_layers, {
@@ -436,10 +508,10 @@ def _quantize_state_dict(
     }
 
 
-def _plain_pack(w, per_channel_int8, n8):
+def _plain_pack(w, per_channel_int8):
     if per_channel_int8:
-        return n8.quantize_int8_channelwise(w)
-    return n8.quantize_int8_tensorwise(w)
+        return quantize_int8_channelwise(w)
+    return quantize_int8_tensorwise(w)
 
 
 # ---------------------------------------------------------------------------
@@ -795,7 +867,6 @@ class NativeConvRotInt8Quantize:
         **kwargs,
     ):
         import torch
-        n8 = _load_native_int8()
 
         group_size = int(group_size)
         if not _is_power_of_4(group_size):
@@ -828,7 +899,6 @@ class NativeConvRotInt8Quantize:
             group_size,
             bool(convrot),
             bool(per_channel_int8),
-            n8,
             model_type=model_type,
         )
 
@@ -901,12 +971,12 @@ class NativeConvRotInt8Quantize:
                         conf = {"format": "int8_tensorwise"}
 
                         if convrot:
-                            gs = n8.convrot_group_size_for_features(w.shape[1], group_size)
+                            gs = convrot_group_size_for_features(w.shape[1], group_size)
                             if gs is not None:
                                 if gs not in h_cache:
-                                    h_cache[gs] = n8.build_hadamard(gs, device="cpu")
-                                w_rot = n8.rotate_weight(w, h_cache[gs], gs)
-                                q, scale = n8.quantize_int8_channelwise(w_rot)
+                                    h_cache[gs] = build_hadamard(gs, device="cpu")
+                                w_rot = rotate_weight(w, h_cache[gs], gs)
+                                q, scale = quantize_int8_channelwise(w_rot)
                                 conf = {
                                     "format": "int8_tensorwise",
                                     "convrot": True,
@@ -914,17 +984,17 @@ class NativeConvRotInt8Quantize:
                                 }
                                 clip_convrot_count += 1
                             else:
-                                q, scale = _plain_pack(w, per_channel_int8, n8)
+                                q, scale = _plain_pack(w, per_channel_int8)
                                 conf = {"format": "int8_tensorwise"}
                                 clip_plain_count += 1
                         else:
-                            q, scale = _plain_pack(w, per_channel_int8, n8)
+                            q, scale = _plain_pack(w, per_channel_int8)
                             conf = {"format": "int8_tensorwise"}
                             clip_plain_count += 1
 
                         new_sd[key] = q
                         new_sd[f"{module_key}.weight_scale"] = scale
-                        new_sd[f"{module_key}.comfy_quant"] = n8._encode_comfy_quant(conf)
+                        new_sd[f"{module_key}.comfy_quant"] = encode_comfy_quant(conf)
                         meta_layers[module_key] = dict(conf)
 
         from safetensors.torch import save_file
