@@ -65,7 +65,7 @@ Reference result on the published checkpoint (`moss_int8_traj_25.json`): mean fi
 
 ## ComfyUI
 
-Load the ConvRot INT8 output with the **standard ComfyUI loader** (`Load Diffusion Model`); the `int8_tensorwise` stamp with the ConvRot marker is read by ComfyUI's mixed-precision ops. A dedicated HSWQ loader is not available yet. The text encoder pack loads on the stock CLIP path (`CLIPType.MOSS_IMAGE`).
+Load the ConvRot INT8 output with the **standard ComfyUI loader** (`Load Diffusion Model`); the `int8_tensorwise` stamp with the ConvRot marker is read by ComfyUI's mixed-precision ops. The text encoder pack loads on the stock CLIP path (`CLIPType.MOSS_IMAGE`).
 
 ## Native ConvRot INT8 Quantization via ComfyUI (Node)
 
