@@ -69,7 +69,7 @@ Load the ConvRot INT8 output with the **standard ComfyUI loader** (`Load Diffusi
 
 ## Native ConvRot INT8 Quantization via ComfyUI (Node)
 
-Native ConvRot INT8 quantization is available in ComfyUI through the custom node **`Native ConvRot INT8 Quantize`** (`comfyui_nodes/`). Select `model_type = "MOSS-Image"`. Full HSWQ sensitivity ranking and selective layer retention are executed via the CLI script.
+Native ConvRot INT8 quantization is available in ComfyUI through the custom node **`Native ConvRot INT8 Quantize`** (`comfyui_nodes/`). Select `model_type = "MOSS-Image"`.
 
 <p align="left">
   <img src="../png/moss_native_convrot_int8.png" alt="ComfyUI Native ConvRot INT8 Quantize Workflow for MOSS-Image" width="600">
