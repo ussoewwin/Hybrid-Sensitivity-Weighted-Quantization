@@ -852,40 +852,109 @@ def _model_has_int8_quantized_weights(model) -> bool:
     return False
 
 
-def _load_native_convert_int8_helpers():
-    """Lazy-load Hadamard / rotate helpers from nodes/native_convert_int8.py."""
-    import importlib.util
-    import sys
-
-    global _NATIVE_CONVERT_INT8_MOD
-    if _NATIVE_CONVERT_INT8_MOD is not None:
-        return _NATIVE_CONVERT_INT8_MOD
-    name = "native_convert_int8_for_hswq_conv2d"
-    # torch.compile / Dynamo re-imports helpers by this module name (LOAD_GLOBAL).
-    # Without sys.modules registration, Dynamo raises ModuleNotFoundError.
-    existing = sys.modules.get(name)
-    if existing is not None:
-        _NATIVE_CONVERT_INT8_MOD = existing
-        return existing
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    path = os.path.join(root, "nodes", "native_convert_int8.py")
-    if not os.path.isfile(path):
-        raise FileNotFoundError(f"native_convert_int8.py not found: {path}")
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load module spec for {path}")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    try:
-        spec.loader.exec_module(mod)
-    except Exception:
-        sys.modules.pop(name, None)
-        raise
-    _NATIVE_CONVERT_INT8_MOD = mod
-    return mod
+# ConvRot kernel, local to this patch (no dependency on any converter script).
+import math as _math
+import torch as _torch
 
 
-_NATIVE_CONVERT_INT8_MOD = None
+_HADAMARD_CACHE = {}
+_HADAMARD_GPU_CACHE = {}
+
+
+def build_hadamard(size: int, device: str = "cpu", dtype=None):
+    """Normalized regular Hadamard (power-of-4), same as comfy_kitchen ConvRot."""
+    if dtype is None:
+        dtype = _torch.float32
+    if str(device) != "cpu":
+        key = (size, str(device), dtype)
+        if key in _HADAMARD_GPU_CACHE:
+            return _HADAMARD_GPU_CACHE[key]
+        h = build_hadamard(size, "cpu", dtype).to(device=device, dtype=dtype)
+        _HADAMARD_GPU_CACHE[key] = h
+        return h
+    key = (size, "cpu", dtype)
+    if key in _HADAMARD_CACHE:
+        return _HADAMARD_CACHE[key]
+    if size < 4 or (size & (size - 1)) != 0 or _math.log(size, 4) % 1 != 0:
+        raise ValueError(f"Regular Hadamard size must be a power of 4, got {size}")
+    h4 = _torch.tensor([[1, 1, 1, -1], [1, 1, -1, 1], [1, -1, 1, 1], [-1, 1, 1, 1]],
+                      dtype=dtype)
+    h = h4
+    cur = 4
+    while cur < size:
+        h = _torch.kron(h, h4)
+        cur *= 4
+    h = h / (size ** 0.5)
+    _HADAMARD_CACHE[key] = h
+    return h
+
+
+def get_hadamard_on_device(size: int, device=None, dtype=None):
+    """Hadamard on the target device, cached there."""
+    if device is None:
+        device = "cpu"
+    if dtype is None:
+        dtype = _torch.float32
+    return build_hadamard(size, str(device), dtype)
+
+
+def rotate_activation(x, h_matrix, group_size: int):
+    """Online activation rotate along the last dim (group-wise)."""
+    orig_shape = x.shape
+    n = orig_shape[-1]
+    if n % group_size != 0:
+        raise ValueError(f"last dim {n} not divisible by group_size {group_size}")
+    g = n // group_size
+    xg = x.reshape(-1, g, group_size)
+    return _torch.matmul(xg, h_matrix.to(dtype=x.dtype, device=x.device)).reshape(orig_shape)
+
+
+def rotate_activation_nchw(x, h_matrix, group_size: int):
+    """4D NCHW activation rotate along channels."""
+    if x.ndim != 4:
+        raise ValueError(f"expected NCHW, got ndim={x.ndim}")
+    xp = x.permute(0, 2, 3, 1).contiguous()
+    xr = rotate_activation(xp, h_matrix, group_size)
+    return xr.permute(0, 3, 1, 2).contiguous()
+
+
+def rotate_weight(weight, h_matrix, group_size: int):
+    """W_rot = W @ H^T (group-wise)."""
+    out_features, in_features = weight.shape
+    if in_features % group_size != 0:
+        raise ValueError(
+            f"in_features {in_features} not divisible by group_size {group_size}"
+        )
+    g = in_features // group_size
+    grouped = weight.view(out_features, g, group_size)
+    return _torch.matmul(
+        grouped, h_matrix.T.to(dtype=weight.dtype, device=weight.device)
+    ).reshape(weight.shape)
+
+
+def rotate_weight_conv2d(weight, h_matrix, group_size: int):
+    """Conv2d weight (O, I, kH, kW) rotated along in_channels."""
+    if weight.ndim != 4:
+        raise ValueError(f"Conv2d weight must be 4D, got ndim={weight.ndim}")
+    out_c, in_c, k_h, k_w = weight.shape
+    flat = weight.permute(0, 2, 3, 1).contiguous().view(-1, in_c)
+    rot = rotate_weight(flat, h_matrix, group_size)
+    return rot.view(out_c, k_h, k_w, in_c).permute(0, 3, 1, 2).contiguous()
+
+
+def unrotate_weight_conv2d(weight, h_matrix, group_size: int):
+    """Inverse of rotate_weight_conv2d."""
+    if weight.ndim != 4:
+        raise ValueError(f"Conv2d weight must be 4D, got ndim={weight.ndim}")
+    out_c, in_c, k_h, k_w = weight.shape
+    flat = weight.permute(0, 2, 3, 1).contiguous().view(-1, in_c)
+    g = in_c // group_size
+    grouped = flat.view(-1, g, group_size)
+    un = _torch.matmul(
+        grouped, h_matrix.to(dtype=flat.dtype, device=flat.device)
+    ).reshape(flat.shape)
+    return un.view(out_c, k_h, k_w, in_c).permute(0, 3, 1, 2).contiguous()
+
 
 
 def _qt_payload(weight, QuantizedTensor):
@@ -1064,11 +1133,10 @@ def _make_quantized_conv2d(ops_module, MixedPrecisionOps, disabled):
             # post_cast dequant → LoRA → requant (want_requant=False left QT
             # in the resident path after the first step and killed LoRA).
             if getattr(self, "_hswq_convrot", False):
-                nc = _load_native_convert_int8_helpers()
                 gs = int(getattr(self, "_hswq_convrot_groupsize", 256) or 256)
-                # Use GPU-cached Hadamard via nc.get_hadamard_on_device
-                h = nc.get_hadamard_on_device(gs, device=input.device, dtype=input.dtype)
-                input = nc.rotate_activation_nchw(input, h, gs)
+                # GPU-cached Hadamard, resolved in this file
+                h = get_hadamard_on_device(gs, device=input.device, dtype=input.dtype)
+                input = rotate_activation_nchw(input, h, gs)
             want_requant = isinstance(getattr(self, "weight", None), QuantizedTensor)
             weight, bias, offload_stream = cast_bias_weight(
                 self,
@@ -1118,10 +1186,9 @@ def _make_quantized_conv2d(ops_module, MixedPrecisionOps, disabled):
             else:
                 out = weight
             if getattr(self, "_hswq_convrot", False) and out is not None and getattr(out, "ndim", 0) == 4:
-                nc = _load_native_convert_int8_helpers()
                 gs = int(getattr(self, "_hswq_convrot_groupsize", 256) or 256)
-                h = nc.build_hadamard(gs, device="cpu", dtype=torch.float32)
-                out = nc.unrotate_weight_conv2d(out, h, gs)
+                h = build_hadamard(gs, device="cpu", dtype=torch.float32)
+                out = unrotate_weight_conv2d(out, h, gs)
                 # Note: unrotate stays on CPU since LoRA bake is CPU-side
             if _lora_convert_logs < _LORA_CONVERT_LOG_MAX:
                 _lora_convert_logs += 1
@@ -1144,10 +1211,9 @@ def _make_quantized_conv2d(ops_module, MixedPrecisionOps, disabled):
             layout = getattr(self, "layout_type", None)
             path = "requant" if layout is not None else "cast_only"
             if getattr(self, "_hswq_convrot", False) and getattr(weight, "ndim", 0) == 4:
-                nc = _load_native_convert_int8_helpers()
                 gs = int(getattr(self, "_hswq_convrot_groupsize", 256) or 256)
-                h = nc.build_hadamard(gs, device="cpu", dtype=torch.float32)
-                weight = nc.rotate_weight_conv2d(weight, h, gs)
+                h = build_hadamard(gs, device="cpu", dtype=torch.float32)
+                weight = rotate_weight_conv2d(weight, h, gs)
             if _lora_set_logs < _LORA_SET_LOG_MAX:
                 _lora_set_logs += 1
                 _console(
