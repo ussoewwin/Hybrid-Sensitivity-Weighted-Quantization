@@ -48,7 +48,7 @@ python "Qwen Image/native_convert_int8_convrot_qwen.py" --model "<path-to-unet>/
 - **`--per_channel_int8`:** use per-out-channel amax/scale instead of a single per-tensor scale when packing layers that do **not** go through ConvRot. Under default FULL ConvRot, almost all eligible Linear/Conv2d already use rotate + per-channel scale, so this flag has **little effect** in practice; keep it as **insurance** for any remaining non-ConvRot packs. Format tag stays `int8_tensorwise`.
 - **Bias correction (optional):** `--bias_correction` + `--calib_file <prompts.txt>` applies Card 1 (`bias += -(W_q - W) @ mu_x`) on all INT8 Linear/Conv. Requires calibration prompts. `--num_calib_samples` (default 32) and `--num_inference_steps` (default 25) control calibration.
 - **Post-convert bench:** **ON by default**. After save, the script runs the fidelity benchmark with the same `--clip_path` / `--comfy_path` (prompt/steps/seed fixed inside). Pass `--no-bench` to skip.
-- **ComfyUI:** Load the ConvRot INT8 output with the **standard ComfyUI loader**. A dedicated HSWQ loader is not required.
+- **ComfyUI:** Load the ConvRot INT8 output with the **standard ComfyUI loader**.
 
 ## Quantize a Qwen Image Edit model via ComfyUI (Node)
 

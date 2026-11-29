@@ -71,7 +71,7 @@ pip install diffusers accelerate scikit-image
 - **Z Image (Hybrid NVFP4, reverse method):** [How to quantize Z Image - Hybrid NVFP4](md/How%20to%20quantize%20Z%20Image%20-%20Hybrid%20NVFP4.md) - build a hybrid NVFP4 model from native ConvRot INT8 by converting the lowest-impact layers first (reverse method), calibrate `input_scale` for Tensor-Core W4A4.
 - **Qwen Image Edit (native ConvRot INT8):** [How to quantize Qwen Image Edit](md/How%20to%20quantize%20Qwen%20Image%20Edit.md) - CLI (`Qwen Image/native_convert_int8_convrot_qwen.py`) and ComfyUI custom node (`Native ConvRot INT8 Quantize`, `model_type = "Qwen Image Edit"`).
 - **Flux1 (native ConvRot INT8 / Hybrid ConvRot W4A8):** [How to quantize Flux1 - Hybrid ConvRot W4A8](md/How%20to%20quantize%20Flux1%20-%20Hybrid%20ConvRot%20W4A8.md) - Stage 1 builds the native ConvRot INT8 pack (`Flux1/native_convert_int8_convrot_flux.py`), Stage 2 turns it into the hybrid W4A8 pack (`Flux1/gen_reverse_w4a8.py`) with the reverse method and validates both with the deterministic 25-seed trajectory comparison.
-- **MOSS-Image (native ConvRot INT8):** [How to quantize MOSS-Image](md/How%20to%20quantize%20MOSS-Image.md) - CLI (`moss/native_convert_int8_moss.py`) and ComfyUI custom node (`Native ConvRot INT8 Quantize`, `model_type = "MOSS-Image"`); ComfyUI core reads the pack, so a dedicated HSWQ loader is not required.
+- **MOSS-Image (native ConvRot INT8):** [How to quantize MOSS-Image](md/How%20to%20quantize%20MOSS-Image.md) - CLI (`moss/native_convert_int8_moss.py`) and ComfyUI custom node (`Native ConvRot INT8 Quantize`, `model_type = "MOSS-Image"`).
 - **Text Encoder / ControlNet / Model Patch (individually built, per-model track):** [How to quantize Text Encoder, ControlNet and SAM 3 / 3.1](md/How%20to%20quantize%20Text%20Encoder%20and%20ControlNet.md) - the **per-model track**, outside the HSWQ universal engine: each model's protection set comes from a measured aggregate contribution (Rules 1-8), verified through the loader the runtime uses on a fixed 256-item set. Carries the finished text-encoder, ControlNet and model-patch packs with their measured gates, and the finished-pack inventory (family / runtime object / directory / SHA256).
 - **ControlNet & SAM 3 / 3.1 (native ConvRot INT8):** [How to quantize Text Encoder, ControlNet and SAM 3 / 3.1](md/How%20to%20quantize%20Text%20Encoder%20and%20ControlNet.md) - ComfyUI custom node (`TE / ControlNet ConvRot INT8 Quantize`, `HSWQ SAM3 Loader`) in-graph quantization guide for ControlNet / ControlNet Union / Model Patch models and Segment Anything foundation models (SAM 3 / SAM 3.1 Multiplex).
 
@@ -152,7 +152,7 @@ pip install diffusers accelerate scikit-image
 - **Script:** `Qwen Image/native_convert_int8_convrot_qwen.py` (native ConvRot INT8, FULL ConvRot ON by default; `--per_channel_int8` is the channelwise fallback for layers without a power-of-4 group size, `--bias_correction` opt-in via Comfy CLIP and DualMonitor).
 - **ComfyUI Node:** `Native ConvRot INT8 Quantize` (`model_type = "Qwen Image Edit"`) runs the in-graph conversion with an automated 10-seed trajectory benchmark after save (screenshot [`png/native_convrot_int8.png`](png/native_convrot_int8.png)).
 - **Model detection:** the Qwen Image Edit blacklist (`img_in`, `txt_in`, `time_text_embed`, `norm_out`, `proj_out`) is applied by the node; the CLI packs every ConvRot-eligible Linear/Conv2d.
-- **Loader / format:** `int8_tensorwise` with FULL ConvRot Hadamard rotation; standard ComfyUI loader, no dedicated HSWQ loader required.
+- **Loader / format:** `int8_tensorwise` with FULL ConvRot Hadamard rotation; standard ComfyUI loader.
 
 ### Flux1 Hybrid ConvRot W4A8
 
@@ -167,7 +167,7 @@ pip install diffusers accelerate scikit-image
 - **Script:** `moss/native_convert_int8_moss.py` (native FULL ConvRot INT8; Linear + Conv2d, preferred group size 256 with power-of-4 fallback; Hadamard self-contained in the file).
 - **Model detection:** the MOSS-Image signature (`shared_block_modulation.weight` + `layers.0.proj.ffn_up_gate.weight`) is required, matching the ComfyUI `model_detection` moss_image family; detection failure aborts instead of packing a wrong-format file. No structure blacklist and no BF16 keep applies.
 - **Bias correction (Card 1, optional):** `--bias_correction` + `--calib_file` + `--clip_path` (Qwen3.5-9B at `CLIPType.MOSS_IMAGE`) + `--comfy_path` applies Card 1 on all INT8 Linear/Conv through DualMonitor over `--num_calib_samples` (32) x `--num_inference_steps` (25).
-- **Loader / format:** `int8_tensorwise` with FULL ConvRot Hadamard rotation; ComfyUI core reads the pack, so a dedicated HSWQ loader is not required. Guide: [How to quantize MOSS-Image](md/How%20to%20quantize%20MOSS-Image.md).
+- **Loader / format:** `int8_tensorwise` with FULL ConvRot Hadamard rotation. Guide: [How to quantize MOSS-Image](md/How%20to%20quantize%20MOSS-Image.md).
 
 ---
 
