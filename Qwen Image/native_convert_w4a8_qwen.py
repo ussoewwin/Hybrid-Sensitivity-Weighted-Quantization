@@ -64,6 +64,46 @@ import torch
 from safetensors.torch import load_file, save_file
 from tqdm import tqdm
 
+_HADAMARD_CACHE = {}
+
+
+def build_hadamard(
+    size: int, device: str = "cpu", dtype=None
+):
+    """Normalized regular Hadamard (power-of-4), same as comfy_kitchen ConvRot."""
+    if dtype is None:
+        dtype = torch.float32
+    key = (size, str(device), dtype)
+    if key in _HADAMARD_CACHE:
+        return _HADAMARD_CACHE[key]
+    if size < 4 or (size & (size - 1)) != 0 or math.log(size, 4) % 1 != 0:
+        raise ValueError(f"Regular Hadamard size must be a power of 4, got {size}")
+    h4 = torch.tensor([[1, 1, 1, -1], [1, 1, -1, 1], [1, -1, 1, 1], [-1, 1, 1, 1]],
+                      dtype=dtype, device=device)
+    h = h4
+    cur = 4
+    while cur < size:
+        h = torch.kron(h, h4)
+        cur *= 4
+    h = h / (size ** 0.5)
+    _HADAMARD_CACHE[key] = h
+    return h
+
+
+def rotate_weight(weight, h_matrix, group_size: int):
+    """W_rot = W @ H^T (group-wise)."""
+    out_features, in_features = weight.shape
+    if in_features % group_size != 0:
+        raise ValueError(
+            f"in_features {in_features} not divisible by group_size {group_size}"
+        )
+    g = in_features // group_size
+    grouped = weight.view(out_features, g, group_size)
+    return torch.matmul(
+        grouped, h_matrix.T.to(dtype=weight.dtype, device=weight.device)
+    ).reshape(weight.shape)
+
+
 _DEFAULT_GROUPSIZE = 256
 # W4A8 quant group. Fixed 16: the config ComfyUI's fused CUDA requant supports
 # (4-bit symmetric codebook g16, fp8 group scales) and the kitchen default.
@@ -307,7 +347,6 @@ def convert_to_w4a8(
             del w_fp32, qdata, s_rel, s_channel, correction, codebook
         elif enable_convrot and used_gs is not None:
             # --- ConvRot INT8 Linear fallback (eligible gs, but K%16!=0) ---
-            from native_convert_int8 import build_hadamard, rotate_weight
 
             h_matrix = build_hadamard(int(used_gs), device="cpu", dtype=torch.float32)
             w_fp = rotate_weight(tensor.float().cpu(), h_matrix, int(used_gs))

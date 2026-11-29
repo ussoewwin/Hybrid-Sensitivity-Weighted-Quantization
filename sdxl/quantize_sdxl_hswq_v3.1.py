@@ -9,7 +9,7 @@ V3.1 vs V3.0 pack-only deltas (FP16 300 MiB protection path UNCHANGED):
   (same code as V3.0) → (2) remaining Linear/Conv2d FULL ConvRot INT8.
 - FULL ConvRot pack: identical to native_convert_int8_convrot.py
   (that file's pack_channelwise / pack_tensorwise / _encode_comfy_quant +
-  its _load_native_convert_int8 rotate helpers). No alternate pack math.
+  the rotate helpers defined in this file). No alternate pack math.
 - Card 1 (bias_correction) default OFF; enable with --bias_correction.
 - Card 2 (asymmetric_int8) FORCED OFF.
 - FP16 keep / DualMonitor / budget ranking code is NOT rewritten.
@@ -262,46 +262,97 @@ else:
 _DEFAULT_CONVROT_GROUPSIZE = 256
 
 
-def _load_native_convert_int8_convrot():
-    """Load authority FULL ConvRot converter (do not diverge from this file)."""
-    import importlib.util
-
-    path = os.path.join(repo_root, "native_convert_int8_convrot.py")
-    if not os.path.isfile(path):
-        raise FileNotFoundError(f"native_convert_int8_convrot.py not found: {path}")
-    name = "native_convert_int8_convrot_for_sdxl_hswq_v31"
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load module spec for {path}")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+_HADAMARD_CACHE = {}
 
 
-# --- SDXL UNet load (ComfyUI safetensors -> Diffusers pipeline) ---
+def build_hadamard(size: int, device: str = "cpu", dtype=None):
+    """Normalized regular Hadamard (power-of-4), same as comfy_kitchen ConvRot."""
+    if dtype is None:
+        dtype = torch.float32
+    key = (size, str(device), dtype)
+    if key in _HADAMARD_CACHE:
+        return _HADAMARD_CACHE[key]
+    if size < 4 or (size & (size - 1)) != 0 or math.log(size, 4) % 1 != 0:
+        raise ValueError(f"Regular Hadamard size must be a power of 4, got {size}")
+    h4 = torch.tensor([[1, 1, 1, -1], [1, 1, -1, 1], [1, -1, 1, 1], [-1, 1, 1, 1]],
+                      dtype=dtype, device=device)
+    h = h4
+    cur = 4
+    while cur < size:
+        h = torch.kron(h, h4)
+        cur *= 4
+    h = h / (size ** 0.5)
+    _HADAMARD_CACHE[key] = h
+    return h
 
-# ---------------------------------------------------------------------------
-# SDXL CLIP FP16 protection rule (model-independent; measured across
-# waiIllustrious / waiREALCN / animemix / bluePencil). Protected Linear weights
-# stay FP16; the rest of the CLIP is FULL ConvRot INT8. Keys are pack-space
-# (conditioner.embedders.*).
-# ---------------------------------------------------------------------------
-import re as _re
 
-_SDXL_CLIP_L_PROTECT_EXACT = (
-    "conditioner.embedders.0.transformer.text_model.embeddings.token_embedding.weight",
-    "conditioner.embedders.0.transformer.text_model.embeddings.position_embedding.weight",
-    "conditioner.embedders.0.transformer.text_model.encoder.layers.0.mlp.fc1.weight",
-    "conditioner.embedders.0.transformer.text_model.encoder.layers.0.mlp.fc2.weight",
-)
-_SDXL_CLIP_G_CPROJ_RE = _re.compile(
-    r"^conditioner\.embedders\.1\.model\.transformer\.resblocks\.\d+\.mlp\.c_proj\.weight$"
-)
-_SDXL_CLIP_G_OUTPROJ_PROTECT = {
-    "conditioner.embedders.1.model.transformer.resblocks.2.attn.out_proj.weight",
-    "conditioner.embedders.1.model.transformer.resblocks.29.attn.out_proj.weight",
-}
+def convrot_group_size_for_features(n: int, preferred: int = 256):
+    """Largest power-of-4 group size <= preferred that divides n (or None)."""
+    if n < 4:
+        return None
+    gs = preferred
+    while gs >= 4:
+        if n % gs == 0 and math.log(gs, 4) % 1 == 0:
+            return gs
+        gs //= 4
+    return None
+
+
+def rotate_weight(weight, h_matrix, group_size: int):
+    """W_rot = W @ H^T (group-wise)."""
+    out_features, in_features = weight.shape
+    if in_features % group_size != 0:
+        raise ValueError(
+            f"in_features {in_features} not divisible by group_size {group_size}"
+        )
+    g = in_features // group_size
+    grouped = weight.view(out_features, g, group_size)
+    return torch.matmul(
+        grouped, h_matrix.T.to(dtype=weight.dtype, device=weight.device)
+    ).reshape(weight.shape)
+
+
+def rotate_weight_conv2d(weight, h_matrix, group_size: int):
+    """Conv2d weight (O, I, kH, kW) rotated along in_channels."""
+    if weight.ndim != 4:
+        raise ValueError(f"Conv2d weight must be 4D, got ndim={weight.ndim}")
+    out_c, in_c, k_h, k_w = weight.shape
+    flat = weight.permute(0, 2, 3, 1).contiguous().view(-1, in_c)
+    rot = rotate_weight(flat, h_matrix, group_size)
+    return rot.view(out_c, k_h, k_w, in_c).permute(0, 3, 1, 2).contiguous()
+
+
+def pack_tensorwise(weight):
+    """Symmetric per-tensor INT8: scale = amax / 127."""
+    w = weight.float()
+    amax = max(float(w.abs().max().item()), 1e-6)
+    scale = amax / 127.0
+    q = (w / scale).round().clamp(-127, 127).to(torch.int8)
+    return q, torch.tensor(scale, dtype=torch.float32)
+
+
+def pack_channelwise(weight):
+    """Per-out-channel INT8 (Card 3 shape for kitchen dequant)."""
+    w = weight.float()
+    if w.ndim == 2:
+        amax = torch.clamp(w.abs().amax(dim=1, keepdim=True), min=1e-6)
+        scale = amax / 127.0
+        q = (w / scale).round().clamp(-127, 127).to(torch.int8)
+        return q, scale
+    if w.ndim == 4:
+        amax = torch.clamp(w.abs().amax(dim=(1, 2, 3), keepdim=True), min=1e-6)
+        scale = amax / 127.0
+        q = (w / scale).round().clamp(-127, 127).to(torch.int8)
+        return q, scale
+    raise ValueError(f"unsupported weight ndim={w.ndim} for channelwise pack")
+
+
+def encode_comfy_quant(config: dict):
+    """Compact JSON bytes, same encoding as ComfyUI."""
+    return torch.tensor(
+        list(json.dumps(config, separators=(",", ":")).encode("utf-8")),
+        dtype=torch.uint8,
+    )
 
 
 def is_protected_sdxl_clip_weight(key: str) -> bool:
@@ -2749,35 +2800,24 @@ def main():
         print(f"[FATAL] --groupsize must be a power of 4, got {args.groupsize}")
         sys.exit(1)
 
-    # FULL ConvRot from authority native_convert_int8_convrot.py (same pack path).
-    # Rotate helpers = that file's _load_native_convert_int8() → native_convert_int8.py.
-    build_hadamard = None
-    rotate_weight = None
-    rotate_weight_conv2d = None
-    convrot_group_size_for_features = None
+    # FULL ConvRot with the pack math defined in this file (same math as the
+    # reference converter: rotate, then per-out-channel INT8).
     pack_channelwise_native = None
     pack_tensorwise_native = None
     encode_comfy_quant_native = None
     if args.convrot:
-        _ncc = _load_native_convert_int8_convrot()
-        pack_channelwise_native = _ncc.pack_channelwise
-        pack_tensorwise_native = _ncc.pack_tensorwise
-        encode_comfy_quant_native = _ncc._encode_comfy_quant
-        _nc = _ncc._load_native_convert_int8()
-        build_hadamard = _nc.build_hadamard
-        rotate_weight = _nc.rotate_weight
-        rotate_weight_conv2d = _nc.rotate_weight_conv2d
-        convrot_group_size_for_features = _nc.convrot_group_size_for_features
+        pack_channelwise_native = pack_channelwise
+        pack_tensorwise_native = pack_tensorwise
+        encode_comfy_quant_native = encode_comfy_quant
         print(
             f"[V3.1] FULL ConvRot ON (groupsize={args.groupsize}) — "
             "pack path = native_convert_int8_convrot.py identical; "
             "applied AFTER FP16 300 MiB keep decision"
         )
     else:
-        _ncc = _load_native_convert_int8_convrot()
-        pack_channelwise_native = _ncc.pack_channelwise
-        pack_tensorwise_native = _ncc.pack_tensorwise
-        encode_comfy_quant_native = _ncc._encode_comfy_quant
+        pack_channelwise_native = pack_channelwise
+        pack_tensorwise_native = pack_tensorwise
+        encode_comfy_quant_native = encode_comfy_quant
         print("[V3.1] ConvRot OFF (--no-convrot); plain pack still uses native pack_*")
 
     # 300 MiB hard ceiling: auto analysis / auto-optimal settings only inside.
