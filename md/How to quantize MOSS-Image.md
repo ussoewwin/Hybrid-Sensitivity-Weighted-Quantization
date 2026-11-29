@@ -66,3 +66,46 @@ Reference result on the published checkpoint (`moss_int8_traj_25.json`): mean fi
 ## ComfyUI
 
 Load the ConvRot INT8 output with the **standard ComfyUI loader** (`Load Diffusion Model`); the `int8_tensorwise` stamp with the ConvRot marker is read by ComfyUI's mixed-precision ops, so a dedicated HSWQ loader is not required. The text encoder pack loads on the stock CLIP path (`CLIPType.MOSS_IMAGE`).
+
+## Native ConvRot INT8 Quantization via ComfyUI (Node)
+
+Native ConvRot INT8 quantization is available in ComfyUI through the custom node **`Native ConvRot INT8 Quantize`** (`comfyui_nodes/`). Select `model_type = "MOSS-Image"`. Full HSWQ sensitivity ranking and selective layer retention are executed via the CLI script.
+
+<p align="left">
+  <img src="../png/moss_native_convrot_int8.png" alt="ComfyUI Native ConvRot INT8 Quantize Workflow for MOSS-Image" width="600">
+</p>
+
+The node applies the same rule as `moss/native_convert_int8_moss.py`: the checkpoint must carry the `shared_block_modulation.weight` + `layers.0.proj.ffn_up_gate.weight` signature (otherwise the node refuses it), no structure blacklist is used, and only diffusion-scope float matmul weights are packed. Text-encoder / conditioner / VAE tensors outside the diffusion scope keep their original dtype. MOSS-Image has no embedded VAE, so the text encoder (Qwen3.5-9B) is supplied separately.
+
+### Installation
+
+Copy or link the repository into `ComfyUI/custom_nodes/`:
+
+```bash
+cd custom_nodes
+git clone https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization.git
+```
+
+### Sample Workflow
+
+A generic workflow JSON is provided in the repository:
+
+- **[`sample workflow/native convrot int8.json`](../sample%20workflow/native%20convrot%20int8.json)**
+
+Load this file into ComfyUI, then set the quantizer node's `model_type` to `"MOSS-Image"`. The PNG above shows the complete MOSS-Image graph.
+
+### Node Workflow & Usage
+
+1. **Load Model:** Connect the `MODEL` output from `UNetLoader` (or `Load Diffusion Model`) to the `model` input of the **`Native ConvRot INT8 Quantize`** node.
+2. **Connect CLIP:** Connect `CLIP` from `CLIPLoader` with the Qwen3.5-9B text encoder pack (`CLIPType` `MOSS_IMAGE`) to the `clip` input.
+3. **Optional VAE:** Connect `VAE` from `VAELoader` to the optional `vae` input. MOSS-Image has no embedded VAE, so a VAE is only needed if you want a decoded preview.
+4. **Configure Parameters:**
+   - **`model_type`**: Select **`"MOSS-Image"`**.
+   - **`benchmark_prompt`**: Prompt text used during the automated benchmark (multiline text).
+   - **`output_path`**: Destination `.safetensors` path. If left empty, the node saves into the ComfyUI output directory with a timestamped filename.
+   - **`group_size`**: Preferred ConvRot Hadamard group size (default `256`, must be a power of 4).
+   - **`convrot`**: Enable FULL ConvRot online Hadamard rotation (default `True`).
+   - **`per_channel_int8`**: Channelwise amax/scale fallback for non-ConvRot layers (default `True`).
+   - **`benchmark_attention`**: Include attention layers in the benchmark (default `True`).
+   - **`run_benchmark`**: Run the deterministic latent trajectory comparison after saving (default `True`).
+5. **Execute Queue:** Queue the prompt. The node checks the MOSS-Image signature, extracts diffusion weights directly from memory, keeps non-diffusion tensors in their original dtype, packs eligible DiT Linear and Conv2d weights with ConvRot INT8, saves the checkpoint with `_quantization_metadata`, and prints the trajectory comparison to the console and return output.
