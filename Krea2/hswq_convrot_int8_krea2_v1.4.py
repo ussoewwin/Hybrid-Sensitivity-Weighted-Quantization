@@ -64,9 +64,13 @@ from safetensors.torch import load_file, save_file
 from tqdm import tqdm
 
 # Histogram MSE fast path (repo histogram/; not V1.3 quantize script).
-_HIST_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "histogram")
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.normpath(os.path.join(_HERE, ".."))
+_HIST_DIR = os.path.join(_REPO_ROOT, "histogram")
 if _HIST_DIR not in sys.path:
     sys.path.insert(0, _HIST_DIR)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 from weighted_histogram_mse_fast import (  # noqa: E402
     HSWQWeightedHistogramOptimizerFast,
 )
