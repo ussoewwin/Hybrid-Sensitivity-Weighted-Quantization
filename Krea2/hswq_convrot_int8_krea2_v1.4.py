@@ -474,11 +474,13 @@ def _ensure_comfyui_on_sys_path(comfy_path: str | None = None) -> str:
     env = os.environ.get("COMFYUI_PATH")
     if env:
         candidates.append(env)
+    repo = os.path.normpath(os.path.join(_script_dir(), ".."))
     candidates.extend(
         [
+            os.path.join(repo, "ComfyUI-master"),
+            os.path.join(_script_dir(), "ComfyUI-master"),
             r"D:\USERFILES\ComfyUI\ComfyUI",
             r"D:\USERFILES\GitHub\ComfyUI",
-            os.path.join(_script_dir(), "ComfyUI-master"),
         ]
     )
     for root in candidates:
