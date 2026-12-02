@@ -50,6 +50,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import gc
+import importlib
 import io
 import json
 import math
@@ -66,14 +67,16 @@ from tqdm import tqdm
 # Histogram MSE fast path (repo histogram/; not V1.3 quantize script).
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.normpath(os.path.join(_HERE, ".."))
-_HIST_DIR = os.path.join(_REPO_ROOT, "histogram")
-if _HIST_DIR not in sys.path:
-    sys.path.insert(0, _HIST_DIR)
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
-from weighted_histogram_mse_fast import (  # noqa: E402
-    HSWQWeightedHistogramOptimizerFast,
-)
+_HIST_FILE = os.path.join(_REPO_ROOT, "histogram", "weighted_histogram_mse_fast.py")
+if not os.path.isfile(_HIST_FILE):
+    raise ImportError(f"histogram module not found: {_HIST_FILE}")
+_spec = importlib.util.spec_from_file_location("weighted_histogram_mse_fast", _HIST_FILE)
+if _spec is None or _spec.loader is None:
+    raise ImportError(f"cannot load histogram module: {_HIST_FILE}")
+_mod = importlib.util.module_from_spec(_spec)
+sys.modules["weighted_histogram_mse_fast"] = _mod
+_spec.loader.exec_module(_mod)
+HSWQWeightedHistogramOptimizerFast = _mod.HSWQWeightedHistogramOptimizerFast
 
 _DEFAULT_GROUPSIZE = 256
 _MODEL_TYPE = "Krea2-v1.4"
