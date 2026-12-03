@@ -209,6 +209,39 @@ def _output_dir() -> str:
         return os.getcwd()
 
 
+def _comfy_root() -> str:
+    """ComfyUI base path, used only to print a reproducible benchmark command."""
+    try:
+        import folder_paths
+
+        return getattr(folder_paths, "base_path", "") or ""
+    except Exception:
+        return ""
+
+
+def _moss_bench_cli(
+    output_path: str,
+    base_path: str,
+    comfy_root: str,
+    steps: int,
+    width: int,
+    height: int,
+    cfg: float,
+    sampler: str,
+    scheduler: str,
+    prompt: str,
+) -> str:
+    """The repository's own MOSS trajectory benchmark as a runnable command line."""
+    clip_note = "<Qwen3.5-9B CLIP pack used by this graph>"
+    return (
+        "python benchmark/moss_int8_traj_compare.py "
+        f'--fp16 "{base_path}" --int8 "{output_path}" '
+        f'--clip_path "{clip_note}" --comfy_path "{comfy_root}" '
+        f"--steps {steps} --width {width} --height {height} --cfg {cfg} "
+        f"--sampler {sampler} --scheduler {scheduler} --prompt {json.dumps(prompt)}"
+    )
+
+
 def _extract_model_state_dict(model):
     """Return diffusion weights (CPU float) with 'model.diffusion_model.' prefix.
 
@@ -1168,6 +1201,25 @@ class NativeConvRotInt8Quantize:
                 else:
                     seeds = [random.randint(1, 10000000) for _ in range(num_seeds)]
 
+                if model_type == "MOSS-Image":
+                    print(
+                        "[MOSS-Image BENCH] in-node trajectory bench: "
+                        f"steps={steps} cfg={cfg} seeds={len(seeds)} "
+                        f"{width}x{height} {sampler_name}/{scheduler} prompt={prompt_text!r}",
+                        flush=True,
+                    )
+                    print(
+                        "[MOSS-Image BENCH] equivalent CLI: "
+                        + _moss_bench_cli(
+                            output_path,
+                            _bench_base_path or "<FP16 MOSS-Image DiT>",
+                            _comfy_root() or "<ComfyUI root>",
+                            steps, width, height, cfg,
+                            sampler_name, scheduler, prompt_text,
+                        ),
+                        flush=True,
+                    )
+
                 device = mm.intermediate_device()
                 latent_dtype = mm.intermediate_dtype() if is_sd15 else torch.float32
                 latent_base = torch.zeros(
@@ -1216,6 +1268,12 @@ class NativeConvRotInt8Quantize:
                     if torch.cuda.is_available():
                         torch.cuda.synchronize()
                     t_fp16_list.append(time.perf_counter() - t0)
+                    if model_type == "MOSS-Image":
+                        print(
+                            f"  [MOSS-Image BENCH] FP16 {len(t_fp16_list)}/{len(seeds)} "
+                            f"seed={s} {t_fp16_list[-1]:.2f}s",
+                            flush=True,
+                        )
                     lat_fp16_list.append(out_fp16.detach().float().cpu())
                     xs_fp16_list.append(xs_fp16)
                     x0s_fp16_list.append(x0s_fp16)
@@ -1254,6 +1312,12 @@ class NativeConvRotInt8Quantize:
                     if torch.cuda.is_available():
                         torch.cuda.synchronize()
                     t_int8_list.append(time.perf_counter() - t0)
+                    if model_type == "MOSS-Image":
+                        print(
+                            f"  [MOSS-Image BENCH] INT8 {len(t_int8_list)}/{len(seeds)} "
+                            f"seed={s} {t_int8_list[-1]:.2f}s",
+                            flush=True,
+                        )
                     lat_int8_list.append(out_int8.detach().float().cpu())
                     xs_int8_list.append(xs_int8)
                     x0s_int8_list.append(x0s_int8)
@@ -1314,6 +1378,8 @@ class NativeConvRotInt8Quantize:
                     final_rows.append({"seed": s, "cos": cos_val, "mse": mse_val, "max_drop": max_drop, "verdict": verdict})
                     line = f"[{i+1}/{num_seeds} | Seed {s}] FP16: {t_fp16_list[i]:.2f}s | INT8: {t_int8_list[i]:.2f}s | MSE: {mse_val:.4f} | Cosine: {cos_val:.4f} | max-drop: {max_drop:.4f} | {verdict}"
                     report.append(line)
+                    if model_type == "MOSS-Image":
+                        print("  [MOSS-Image BENCH] " + line, flush=True)
 
                 if is_krea2 or is_sdxl or is_sd15:
                     report.append("\n--- Multi-seed summary ---")
@@ -1339,6 +1405,15 @@ class NativeConvRotInt8Quantize:
                 report.append(f"Cosine: min={min_cos:.4f} max={max_cos:.4f}")
                 report.append(f"same-image seeds : {n_same}/{num_seeds}")
                 report.append(f"bifurcated seeds : {n_bif}/{num_seeds}   (sudden trajectory jump = different picture, not degradation)")
+                if model_type == "MOSS-Image":
+                    print(
+                        f"[MOSS-Image BENCH] summary: mean_cos={avg_cos:.4f} "
+                        f"min_cos={min_cos:.4f} max_cos={max_cos:.4f} "
+                        f"mean_mse={avg_mse:.4f} same={n_same}/{num_seeds} "
+                        f"bifurcated={n_bif}/{num_seeds} "
+                        f"speedup={speedup:.2f}x",
+                        flush=True,
+                    )
                 if benchmark_attention:
                     st = sd15_bench._SAGE2_STATS if is_sd15 else _BENCH_SAGE2_STATS
                     report.append(f"[SAGE2] attention calls: total={st['calls']} sa2={st['sa2']} "
