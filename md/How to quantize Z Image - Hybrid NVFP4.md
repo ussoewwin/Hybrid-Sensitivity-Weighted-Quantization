@@ -62,7 +62,7 @@ not a gate result.
 | **PASS** | **mean ≥ 0.95 AND bifurcated = 0/20** | production gate for 20 seeds × 12 steps |
 
 - **Fixed 20-seed set:** `42,1337,7,2024,555,43,1458,9,2026,777,44,1338,8,2028,888,46,1587,12,2047,222`
-- **Fixed steps:** `--steps 12` (the script default is 25 — always pass 12 explicitly)
+- **Fixed steps:** `--steps 12` (the script default is 12)
 - **Fixed prompt / CFG / sampler:** script defaults (`masterpiece, best quality, 1girl, solo, standing,
   simple background` / cfg 2.5 / euler / simple / 1024×1024) — do not change.
 - **Fixed attention:** `--attention sage2` — SageAttention2 (INT8 QK + FP8 PV, sm120 path), the

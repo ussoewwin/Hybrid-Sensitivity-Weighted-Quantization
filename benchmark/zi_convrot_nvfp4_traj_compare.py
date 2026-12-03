@@ -482,7 +482,7 @@ def parse_args():
         help="Benchmark prompt"
     )
     ap.add_argument("--negative", default="", help="Negative prompt")
-    ap.add_argument("--steps", type=int, default=25, help="Sampling steps")
+    ap.add_argument("--steps", type=int, default=12, help="Sampling steps")
     ap.add_argument(
         "--canonical-seeds", action="store_true",
         help="Use the 20 canonical 10-digit seeds (overrides --seeds)",

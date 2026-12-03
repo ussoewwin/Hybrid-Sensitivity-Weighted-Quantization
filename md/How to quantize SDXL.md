@@ -73,7 +73,7 @@ step.
 - **Fixed 25-seed random set** (the script default — always use it; do not cherry-pick seeds):
   `42,137,849,2024,7391,18429,53082,149206,382715,826401,1938502,4710928,8391642,15820493,`
   `36192847,71058294,128491703,285039184,491730285,762019483,938174026,1409285713,2683910547,3851729406,4195820371`
-- **Fixed steps:** `--steps 25` (the script default is 25 — pass it explicitly).
+- **Fixed steps:** `--steps 25` (the script default is 25).
 - **Fixed prompt / CFG / sampler / size:** script defaults
   (`masterpiece, best quality, 1girl, solo, standing, simple background` / cfg 7.0 / dpmpp_2m / karras /
   1024×1024) — do not change.

@@ -41,7 +41,7 @@ SA2 was **not** applied and the run is **not** a gate result.
 - **Fixed 20-seed set:** `--canonical-seeds`
   (`42, 137, 5517, 92048, 371506, 5293047, 64820153, 731509284, 8426170395, 9517038246, 210987, 6543210,
   98765432, 1357924680, 2468135791, 3579246812, 4680357923, 5791468034, 6802579145, 7913680256`)
-- **Fixed steps:** `--steps 12` (the script default is 25 - always pass 12 explicitly)
+- **Fixed steps:** `--steps 12` (the script default is 12)
 - **Fixed prompt / CFG / sampler:** script defaults (`masterpiece, best quality, 1girl, solo, standing,
   simple background`, cfg `2.5`, `euler` / `simple`)
 - **Fixed attention:** `--attention sage2` - SageAttention2 (INT8 QK + FP8 PV, sm120 path), the

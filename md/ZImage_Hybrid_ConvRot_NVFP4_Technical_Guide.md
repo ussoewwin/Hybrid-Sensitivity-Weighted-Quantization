@@ -408,7 +408,7 @@ configuration of a number is therefore never inferred from memory.
 | Item | Value |
 |---|---|
 | Seeds | `42, 1337, 7, 2024, 555, 43, 1458, 9, 2026, 777, 44, 1338, 8, 2028, 888, 46, 1587, 12, 2047, 222` — pass `--canonical-seeds`, the flag that selects the 20 canonical seeds (L486-489). The plain `--seeds` default is only `42,1337,7,2024,555` (5 seeds), so a run without `--canonical-seeds` is not a gate run. |
-| Steps | 12 (pass `--steps 12`; the script default is 25) |
+| Steps | 12 (the script default) |
 | Resolution | 1024 × 1024 |
 | CFG / sampler / scheduler | 2.5 / euler / simple |
 | Attention | SA2 — pass `--attention sage2` (INT8 QK + FP8 PV, sm120 CUDA path). The default is `sdpa`, i.e. no attention patch, and the patch applies to the **quantized** model only; the FP16 baseline keeps baseline attention (L509-516). |
