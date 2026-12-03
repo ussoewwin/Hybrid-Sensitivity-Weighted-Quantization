@@ -1172,6 +1172,9 @@ class NativeConvRotInt8Quantize:
                     seeds = [random.randint(1, 10000000) for _ in range(num_seeds)]
 
                 if model_type == "MOSS-Image":
+                    steps = 25
+
+                if model_type == "MOSS-Image":
                     _moss_clip = (moss_clip_path or "").strip()
                     if not _moss_clip:
                         raise ValueError(
@@ -1193,7 +1196,7 @@ class NativeConvRotInt8Quantize:
                         "--clip_path", _moss_clip,
                         "--comfy_path", "ComfyUI-master",
                         "--prompt", prompt_text,
-                        "--steps", "12", "--width", "1024", "--height", "1024",
+                        "--steps", str(steps), "--width", "1024", "--height", "1024",
                         "--cfg", "1.0", "--sampler", "euler", "--scheduler", "simple",
                     ]
                     print("[NATIVE-MOSS BENCH] " + " ".join(_cmd), flush=True)
