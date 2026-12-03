@@ -434,6 +434,9 @@ def _quantize_state_dict(
     n_linear = n_conv2d = n_plain = n_kept = 0
     is_sdxl = model_type == "SDXL"
     is_sd15 = model_type == "SD1.5"
+    moss = model_type == "MOSS-Image"
+    moss_total = len(sd) if moss else 0
+    moss_t0 = 0.0
     if model_type == "MOSS-Image":
         # Same rule as MOSS-Image's own converter (moss/native_convert_int8_moss.py):
         # the family is identified by the shared_block_modulation.weight +
@@ -441,8 +444,26 @@ def _quantize_state_dict(
         # diffusion-scope float matmul weights are packed. A checkpoint that fails
         # the signature is refused instead of being packed blindly.
         check_moss_signature(sd)
+        moss_t0 = time.time()
+        print(
+            f"[MOSS-Image] native ConvRot INT8 start: tensors={moss_total} "
+            f"convrot={bool(enable_convrot)} group_size={group_size} "
+            f"per_channel_int8={bool(per_channel_int8)}",
+            flush=True,
+        )
 
+    moss_done = 0
     for key, tensor in sd.items():
+        if moss:
+            moss_done += 1
+            if moss_done == 1 or moss_done % 25 == 0 or moss_done == moss_total:
+                pct = (moss_done * 100) // max(moss_total, 1)
+                print(
+                    f"  [MOSS-Image] {moss_done}/{moss_total} tensors ({pct}%) "
+                    f"packed={n_linear + n_conv2d + n_plain} kept={n_kept} "
+                    f"elapsed={time.time() - moss_t0:.1f}s last={key}",
+                    flush=True,
+                )
         # Drop embedded VAE (first_stage_model.*) for SD1.5/SDXL to minimize file size
         if (is_sd15 or is_sdxl) and key.startswith("first_stage_model."):
             continue
@@ -499,6 +520,14 @@ def _quantize_state_dict(
         new_sd[f"{module_key}.weight_scale"] = scale
         new_sd[f"{module_key}.comfy_quant"] = encode_comfy_quant(conf)
         meta_layers[module_key] = dict(conf)
+
+    if moss:
+        print(
+            f"[MOSS-Image] native ConvRot INT8 done: linear={n_linear} "
+            f"conv2d={n_conv2d} plain={n_plain} kept={n_kept} "
+            f"tensors={moss_total} elapsed={time.time() - moss_t0:.1f}s",
+            flush=True,
+        )
 
     return new_sd, meta_layers, {
         "linear": n_linear,
@@ -999,6 +1028,9 @@ class NativeConvRotInt8Quantize:
 
         from safetensors.torch import save_file
 
+        if model_type == "MOSS-Image":
+            print(f"[MOSS-Image] saving: {output_path}", flush=True)
+
         metadata = {
             "_quantization_metadata": json.dumps(
                 {"format_version": "1.0", "layers": meta_layers},
@@ -1006,6 +1038,13 @@ class NativeConvRotInt8Quantize:
             )
         }
         save_file(new_sd, output_path, metadata=metadata)
+
+        if model_type == "MOSS-Image":
+            print(
+                f"[MOSS-Image] saved: {output_path} "
+                f"({os.path.getsize(output_path) / 1e9:.2f} GB, {_summarize(output_path)})",
+                flush=True,
+            )
 
         report = [
             f"Saved: {output_path}",
