@@ -667,6 +667,10 @@ _SDXL_TRAJ_SEEDS = (
     285039184, 491730285, 762019483, 938174026, 1409285713, 2683910547,
     3851729406, 4195820371,
 )
+# The Krea2 trajectory benchmark runs on this fixed seed set.
+_KREA2_TRAJ_SEEDS = (
+    "42,1337,2024,8888,12345,45678,98765,102030,246810,314159,555555,777777,849201,1048576,2847193,5928104,7182818,9999999,14285714,27182818,48151623,67391024,83910294,105829104,204858291"
+)
 
 
 def _arm_active_int8_conv_scope(fallback_ctx):
@@ -1101,10 +1105,10 @@ class NativeConvRotInt8Quantize:
             import datetime
 
             if model_type == "MOSS-Image":
-                # Same mechanism as the SD1.5 branch: the repository's own bench
-                # runs as a SUBPROCESS, its command line is printed, and its stdout
-                # is streamed to the console verbatim - so the console shows exactly
-                # what running the bench from the command line shows.
+                # MOSS-Image trajectory bench: benchmark/moss_int8_traj_compare.py
+                # with 25 steps. The command line is printed and the bench stdout is
+                # streamed to the console verbatim - the console shows exactly what
+                # running that bench from the command line shows.
                 _moss_clip = _clip_source_path(clip) or (moss_clip_path or "").strip()
                 if not (_bench_base_path and _moss_clip):
                     print(
@@ -1164,6 +1168,72 @@ class NativeConvRotInt8Quantize:
                         + "\n".join(out_lines[-40:])
                     )
                 report.append("=== BENCHMARK: MOSS-Image subprocess trajectory bench complete ===")
+                report.extend(out_lines[-80:])
+                return (output_path, "\n".join(report))
+
+            if model_type == "Krea2":
+                # Krea2 trajectory bench: benchmark/krea2_int8_traj_compare.py with
+                # the Krea2 fixed seed set and 25 steps. The command line is printed
+                # and the bench stdout is streamed to the console unchanged.
+                _krea2_clip = _clip_source_path(clip)
+                if not (_bench_base_path and _krea2_clip):
+                    print(
+                        "[Krea2 BENCH] skipped: the FP16 source path or the CLIP path "
+                        "is unknown, so the trajectory bench cannot be started",
+                        flush=True,
+                    )
+                    report.append(
+                        "[BENCHMARK] Krea2: not run (FP16 source path or CLIP path unknown)"
+                    )
+                    return (output_path, "\n".join(report))
+                import subprocess
+                _bench_root = _default_repo_root()
+                gate = os.path.join(_bench_root, "benchmark", "krea2_int8_traj_compare.py")
+                if not os.path.isfile(gate):
+                    raise FileNotFoundError(f"Krea2 trajectory bench not found: {gate}")
+                env = dict(os.environ)
+                _conf = env.get("PYTORCH_CUDA_ALLOC_CONF", "")
+                if _conf and "backend:" in _conf:
+                    env["PYTORCH_CUDA_ALLOC_CONF"] = ",".join(
+                        p for p in (s.strip() for s in _conf.split(","))
+                        if p and not p.startswith("backend:")
+                    )
+                _bench_prompt = (benchmark_prompt or "").strip() or (
+                    "masterpiece, best quality, 1girl, solo, standing, simple background"
+                )
+                cmd = [
+                    sys.executable, gate,
+                    "--fp16", _bench_base_path,
+                    "--int8", output_path,
+                    "--clip_path", _krea2_clip,
+                    "--comfy_path", "ComfyUI-master",
+                    "--seeds", _KREA2_TRAJ_SEEDS,
+                    "--steps", "12",
+                    "--prompt", _bench_prompt,
+                ]
+                print("[NATIVE-KREA2 BENCH] " + " ".join(cmd), flush=True)
+                proc = subprocess.Popen(
+                    cmd, cwd=_bench_root, env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                    errors="replace", bufsize=1,
+                )
+                out_lines = []
+                try:
+                    for _l in proc.stdout:
+                        _l = _l.rstrip("\n")
+                        out_lines.append(_l)
+                        print(_l, flush=True)
+                    proc.wait()
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+                if proc.returncode != 0:
+                    raise RuntimeError(
+                        "Krea2 bench failed (exit " + str(proc.returncode) + "). Tail:\n"
+                        + "\n".join(out_lines[-40:])
+                    )
+                report.append("=== BENCHMARK: Krea2 subprocess trajectory bench (25 seeds) complete ===")
                 report.extend(out_lines[-80:])
                 return (output_path, "\n".join(report))
 
@@ -1232,13 +1302,12 @@ class NativeConvRotInt8Quantize:
                 positive = clip.encode_from_tokens_scheduled(tokens)
                 negative = clip.encode_from_tokens_scheduled(clip.tokenize(""))
 
-                is_krea2 = (model_type == "Krea2")
                 is_sdxl = (model_type == "SDXL")
                 is_sd15 = (model_type == "SD1.5")
                 steps = 12
-                cfg = 1.0 if is_krea2 else 2.5
-                num_seeds = 20 if is_krea2 else 10
-                force_full_denoise = True if is_krea2 else False
+                cfg = 2.5
+                num_seeds = 10
+                force_full_denoise = False
                 sampler_name = "euler"
                 scheduler = "simple"
                 latent_channels = 16
@@ -1411,7 +1480,7 @@ class NativeConvRotInt8Quantize:
                     line = f"[{i+1}/{num_seeds} | Seed {s}] FP16: {t_fp16_list[i]:.2f}s | INT8: {t_int8_list[i]:.2f}s | MSE: {mse_val:.4f} | Cosine: {cos_val:.4f} | max-drop: {max_drop:.4f} | {verdict}"
                     report.append(line)
 
-                if is_krea2 or is_sdxl or is_sd15:
+                if is_sdxl or is_sd15:
                     report.append("\n--- Multi-seed summary ---")
                     report.append(f"{'seed':>8} {'final-cos':>10} {'final-mse':>12} {'max-drop':>9} {'verdict':>22}")
                     for r in final_rows:

@@ -444,4 +444,4 @@ Mean final cosine 0.98507 ≥ 0.98 with zero bifurcations clears the native fide
   - `bifurcated @step N`: discontinuous trajectory jump at step N.
 - **Bias correction:** `1on` = bias correction ON (Card 1), `1off` = bias correction OFF. Taken verbatim from each HSWQ run tag in `score_krea2_int8.txt`.
 - **Setup tags:** `s+N` = `--keep_sensitive N` (top N sensitive layers reverted to BF16 by the 4-axis composite ranking); `b+N` = `--blacklist_keep N` (additional N layers reverted from the same ranking pool). Taken verbatim from each HSWQ run tag in `score_krea2_int8.txt`; `—` = no tag recorded in the log. `no HSWQ pack` = native-only checkpoint (no HSWQ pack benchmarked).
-- **Protocol:** 25 fixed random seeds, 25 steps, 1024×1024, cfg 1.0, euler / simple. See [How to quantize Krea2.md](../md/How%20to%20quantize%20Krea2.md).
+- **Protocol:** 25 fixed random seeds, 12 steps, 1024×1024, cfg 1.0, euler / simple. See [How to quantize Krea2.md](../md/How%20to%20quantize%20Krea2.md).
