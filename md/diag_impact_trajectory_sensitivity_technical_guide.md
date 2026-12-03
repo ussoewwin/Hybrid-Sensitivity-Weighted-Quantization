@@ -1,10 +1,9 @@
 # Trajectory-Sensitivity Impact Ranking and Error Interaction Analysis (Technical Guide)
 
-**Source:** `Z_Image/diag_impact.py`, `Krea2/diag_impact.py`  
+**Source:** `Z_Image/diag_impact.py`  
 This document is a complete, mathematical explanation of the per-layer impact-ranking method
 used by the reverse hybrid quantization of diffusion models (implemented in
-`Z_Image/diag_impact.py` for Z-Image / Lumina-family DiT and `Krea2/diag_impact.py` for
-Krea2 / SDXL-family SingleStreamDiT), and — more fundamentally — of **why single-layer
+`Z_Image/diag_impact.py` for Z-Image / Lumina-family DiT), and — more fundamentally — of **why single-layer
 importance alone cannot predict joint quantization error**, i.e. the mathematical structure of
 **error interaction, nonlinear amplification, and error cancellation** that the reverse method
 is built around. The theory is universal: it applies to any iterative sampling dynamical
@@ -150,7 +149,7 @@ Key differences from the original `run4`:
 | Property | Old (`run4`) | Z_Image `run` | Krea2 `run` |
 |----------|-------------|---------------|-------------|
 | σ schedule | Fixed `[1.0, 0.75, 0.5, 0.25, 0.0]` | `linspace(1.0, 0.0, steps+1)` | same |
-| Steps | Hard-coded 4 | CLI `--steps` (default 12) | CLI `--steps` (default 4) |
+| Steps | Hard-coded 4 | CLI `--steps` (default 12) | DualMonitor calibration: 32 samples × 25 inference steps (`Krea2/hswq_convrot_int8_krea2_v1.5.py`) |
 | Latent shape | unspecified | `(1, 16, 128, 128)` fp16 | `(1, channels, lat, lat)` bf16 |
 | Context | unspecified | `(1, 256, 2560)` fp16 (fixed) | `(1, seq, txtlayers*txtdim)` bf16 |
 | Seed override | none | none | `run_seed` parameter (for multi-seed amax) |
