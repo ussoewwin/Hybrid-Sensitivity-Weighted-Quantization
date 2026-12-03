@@ -205,6 +205,26 @@ def _default_repo_root() -> str:
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def _clip_source_path(clip) -> str:
+    """The CLIP file the graph loaded, taken from the loader's cached init args."""
+    patcher = getattr(clip, "patcher", None)
+    init = getattr(patcher, "cached_patcher_init", None)
+    if not init:
+        return ""
+    try:
+        args = init[1]
+    except Exception:
+        return ""
+    if not args:
+        return ""
+    first = args[0]
+    if isinstance(first, (list, tuple)):
+        return str(first[0]) if first else ""
+    if isinstance(first, str):
+        return first
+    return ""
+
+
 def _output_dir() -> str:
     try:
         import folder_paths
@@ -1080,6 +1100,71 @@ class NativeConvRotInt8Quantize:
             import random
             import datetime
 
+            if model_type == "MOSS-Image":
+                # Same mechanism as the SD1.5 branch: the repository's own bench
+                # runs as a SUBPROCESS, its command line is printed, and its stdout
+                # is streamed to the console verbatim - so the console shows exactly
+                # what running the bench from the command line shows.
+                _moss_clip = _clip_source_path(clip) or (moss_clip_path or "").strip()
+                if not (_bench_base_path and _moss_clip):
+                    print(
+                        "[MOSS-Image BENCH] skipped: the FP16 source path or the CLIP "
+                        "path is unknown, so the trajectory bench cannot be started",
+                        flush=True,
+                    )
+                    report.append(
+                        "[BENCHMARK] MOSS-Image: not run (FP16 source path or CLIP path unknown)"
+                    )
+                    return (output_path, "\n".join(report))
+                import subprocess
+                _bench_root = _default_repo_root()
+                gate = os.path.join(_bench_root, "benchmark", "moss_int8_traj_compare.py")
+                if not os.path.isfile(gate):
+                    raise FileNotFoundError(f"MOSS-Image trajectory bench not found: {gate}")
+                env = dict(os.environ)
+                _conf = env.get("PYTORCH_CUDA_ALLOC_CONF", "")
+                if _conf and "backend:" in _conf:
+                    env["PYTORCH_CUDA_ALLOC_CONF"] = ",".join(
+                        p for p in (s.strip() for s in _conf.split(","))
+                        if p and not p.startswith("backend:")
+                    )
+                _bench_prompt = (benchmark_prompt or "").strip() or (
+                    "masterpiece, best quality, 1girl, solo, standing, simple background"
+                )
+                cmd = [
+                    sys.executable, gate,
+                    "--fp16", _bench_base_path,
+                    "--int8", output_path,
+                    "--clip_path", _moss_clip,
+                    "--comfy_path", "ComfyUI-master",
+                    "--prompt", _bench_prompt,
+                ]
+                print("[NATIVE-MOSS BENCH] " + " ".join(cmd), flush=True)
+                proc = subprocess.Popen(
+                    cmd, cwd=_bench_root, env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                    errors="replace", bufsize=1,
+                )
+                out_lines = []
+                try:
+                    for _l in proc.stdout:
+                        _l = _l.rstrip("\n")
+                        out_lines.append(_l)
+                        print(_l, flush=True)
+                    proc.wait()
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+                if proc.returncode != 0:
+                    raise RuntimeError(
+                        "MOSS-Image bench failed (exit " + str(proc.returncode) + "). Tail:\n"
+                        + "\n".join(out_lines[-40:])
+                    )
+                report.append("=== BENCHMARK: MOSS-Image subprocess trajectory bench complete ===")
+                report.extend(out_lines[-80:])
+                return (output_path, "\n".join(report))
+
             if model_type == "SD1.5" and _bench_base_path:
                 # SD1.5 bench runs as a SUBPROCESS with the same production
                 # environment the HSWQ node proved (+15.1% measured): the
@@ -1176,22 +1261,6 @@ class NativeConvRotInt8Quantize:
                 else:
                     seeds = [random.randint(1, 10000000) for _ in range(num_seeds)]
 
-                if model_type == "MOSS-Image":
-                    steps = 25
-                    _gate = os.path.join(
-                        _default_repo_root(), "benchmark", "moss_int8_traj_compare.py"
-                    )
-                    _cmd = [
-                        sys.executable, _gate,
-                        "--fp16", _bench_base_path or "<fp16 source not exposed by this loader>",
-                        "--int8", output_path,
-                        "--clip_path", (moss_clip_path or "").strip() or "<moss_clip_path not set>",
-                        "--comfy_path", "ComfyUI-master",
-                        "--prompt", prompt_text,
-                        "--steps", str(steps), "--width", "1024", "--height", "1024",
-                        "--cfg", "1.0", "--sampler", "euler", "--scheduler", "simple",
-                    ]
-                    print("[NATIVE-MOSS BENCH] " + " ".join(_cmd), flush=True)
 
                 device = mm.intermediate_device()
                 latent_dtype = mm.intermediate_dtype() if is_sd15 else torch.float32
@@ -1241,12 +1310,6 @@ class NativeConvRotInt8Quantize:
                     if torch.cuda.is_available():
                         torch.cuda.synchronize()
                     t_fp16_list.append(time.perf_counter() - t0)
-                    if model_type == "MOSS-Image":
-                        print(
-                            f"  [MOSS-Image BENCH] FP16 {len(t_fp16_list)}/{len(seeds)} "
-                            f"seed={s} {t_fp16_list[-1]:.2f}s",
-                            flush=True,
-                        )
                     lat_fp16_list.append(out_fp16.detach().float().cpu())
                     xs_fp16_list.append(xs_fp16)
                     x0s_fp16_list.append(x0s_fp16)
@@ -1285,12 +1348,6 @@ class NativeConvRotInt8Quantize:
                     if torch.cuda.is_available():
                         torch.cuda.synchronize()
                     t_int8_list.append(time.perf_counter() - t0)
-                    if model_type == "MOSS-Image":
-                        print(
-                            f"  [MOSS-Image BENCH] INT8 {len(t_int8_list)}/{len(seeds)} "
-                            f"seed={s} {t_int8_list[-1]:.2f}s",
-                            flush=True,
-                        )
                     lat_int8_list.append(out_int8.detach().float().cpu())
                     xs_int8_list.append(xs_int8)
                     x0s_int8_list.append(x0s_int8)
@@ -1351,8 +1408,6 @@ class NativeConvRotInt8Quantize:
                     final_rows.append({"seed": s, "cos": cos_val, "mse": mse_val, "max_drop": max_drop, "verdict": verdict})
                     line = f"[{i+1}/{num_seeds} | Seed {s}] FP16: {t_fp16_list[i]:.2f}s | INT8: {t_int8_list[i]:.2f}s | MSE: {mse_val:.4f} | Cosine: {cos_val:.4f} | max-drop: {max_drop:.4f} | {verdict}"
                     report.append(line)
-                    if model_type == "MOSS-Image":
-                        print("  [MOSS-Image BENCH] " + line, flush=True)
 
                 if is_krea2 or is_sdxl or is_sd15:
                     report.append("\n--- Multi-seed summary ---")
@@ -1378,15 +1433,6 @@ class NativeConvRotInt8Quantize:
                 report.append(f"Cosine: min={min_cos:.4f} max={max_cos:.4f}")
                 report.append(f"same-image seeds : {n_same}/{num_seeds}")
                 report.append(f"bifurcated seeds : {n_bif}/{num_seeds}   (sudden trajectory jump = different picture, not degradation)")
-                if model_type == "MOSS-Image":
-                    print(
-                        f"[MOSS-Image BENCH] summary: mean_cos={avg_cos:.4f} "
-                        f"min_cos={min_cos:.4f} max_cos={max_cos:.4f} "
-                        f"mean_mse={avg_mse:.4f} same={n_same}/{num_seeds} "
-                        f"bifurcated={n_bif}/{num_seeds} "
-                        f"speedup={speedup:.2f}x",
-                        flush=True,
-                    )
                 if benchmark_attention:
                     st = sd15_bench._SAGE2_STATS if is_sd15 else _BENCH_SAGE2_STATS
                     report.append(f"[SAGE2] attention calls: total={st['calls']} sa2={st['sa2']} "
