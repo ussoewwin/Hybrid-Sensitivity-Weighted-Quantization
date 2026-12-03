@@ -1,5 +1,18 @@
 # How to quantize SDXL NVFP4
 
+> **Status: retired.** The SDXL NVFP4 pipeline is not part of the current tree.
+> `hswq_sdxl_convert_nvfp4_1.0.py`, `hswq_sdxl_convert_nvfp4_1.2.py`,
+> `native_convert_nvfp4.py` and `benchmark/nvfp4bench_sdxl.py` exist only under
+> `archives/`, and the repository README lists the supported quantization lines
+> without SDXL NVFP4. The supported lines are:
+>
+> - **SDXL / Krea2 / SD1.5 ConvRot INT8** — see [How to quantize SDXL.md](How%20to%20quantize%20SDXL.md), [How to quantize Krea2.md](How%20to%20quantize%20Krea2.md), [How to quantize SD1.5.md](How%20to%20quantize%20SD1.5.md)
+> - **Z Image Hybrid ConvRot NVFP4** — see [How to quantize Z Image - Hybrid NVFP4.md](How%20to%20quantize%20Z%20Image%20-%20Hybrid%20NVFP4.md)
+> - **Flux1 Hybrid ConvRot W4A8** — see [How to quantize Flux1 - Hybrid ConvRot W4A8.md](How%20to%20quantize%20Flux1%20-%20Hybrid%20ConvRot%20W4A8.md)
+>
+> The procedure below is the record of the retired pipeline. Its scripts are not
+> in the current tree, so the commands are not runnable as written.
+
 The dedicated VRAM for the GPU must be **12GB or more**.
 
 ## Clone the repository
@@ -26,9 +39,9 @@ pip install -U comfy_kitchen
 pip install diffusers accelerate scikit-image
 ```
 
-`scikit-image` is required for SSIM in `benchmark/nvfp4bench_sdxl.py` (post-quantize bench and standalone re-runs). `comfy_kitchen` provides the quantization kernels and NVFP4/INT8 layout operations.
+`scikit-image` was required for SSIM in `benchmark/nvfp4bench_sdxl.py` (retired bench). `comfy_kitchen` provides the quantization kernels and NVFP4/INT8 layout operations.
 
-## Quantize an SDXL model (HSWQ)
+## Retired procedure (its scripts live in `archives/`)
 
 Replace every `<...>` placeholder with a real path on your machine.
 
