@@ -1138,8 +1138,6 @@ class NativeConvRotInt8Quantize:
                     "--clip_path", _moss_clip,
                     "--comfy_path", "ComfyUI-master",
                     "--prompt", _bench_prompt,
-                    "--steps", "25",
-                    "--width", "1024", "--height", "1024",
                 ]
                 print("[NATIVE-MOSS BENCH] " + " ".join(cmd), flush=True)
                 proc = subprocess.Popen(
@@ -1203,8 +1201,6 @@ class NativeConvRotInt8Quantize:
                     "--int8", output_path,
                     "--clip_path", _krea2_clip,
                     "--comfy_path", "ComfyUI-master",
-                    "--seeds", ",".join(str(s) for s in _SDXL_TRAJ_SEEDS),
-                    "--steps", "12",
                     "--prompt", _bench_prompt,
                 ]
                 print("[NATIVE-KREA2 BENCH] " + " ".join(cmd), flush=True)
@@ -1260,8 +1256,6 @@ class NativeConvRotInt8Quantize:
                     "--int8", output_path,
                     "--comfy_path", "ComfyUI-master",
                     "--prompt", _bench_prompt,
-                    "--steps", "25", "--width", "512", "--height", "512",
-                    "--cfg", "7.0", "--sampler", "dpmpp_2m", "--scheduler", "karras",
                 ]
                 print("[NATIVE-SD15 BENCH] " + " ".join(cmd), flush=True)
                 proc = subprocess.Popen(
