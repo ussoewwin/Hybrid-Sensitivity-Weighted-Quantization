@@ -209,38 +209,6 @@ def _output_dir() -> str:
         return os.getcwd()
 
 
-def _comfy_root() -> str:
-    """ComfyUI base path, used only to print a reproducible benchmark command."""
-    try:
-        import folder_paths
-
-        return getattr(folder_paths, "base_path", "") or ""
-    except Exception:
-        return ""
-
-
-def _moss_bench_cli(
-    output_path: str,
-    base_path: str,
-    comfy_root: str,
-    steps: int,
-    width: int,
-    height: int,
-    cfg: float,
-    sampler: str,
-    scheduler: str,
-    prompt: str,
-) -> str:
-    """The repository's own MOSS trajectory benchmark as a runnable command line."""
-    clip_note = "<Qwen3.5-9B CLIP pack used by this graph>"
-    return (
-        "python benchmark/moss_int8_traj_compare.py "
-        f'--fp16 "{base_path}" --int8 "{output_path}" '
-        f'--clip_path "{clip_note}" --comfy_path "{comfy_root}" '
-        f"--steps {steps} --width {width} --height {height} --cfg {cfg} "
-        f"--sampler {sampler} --scheduler {scheduler} --prompt {json.dumps(prompt)}"
-    )
-
 
 def _extract_model_state_dict(model):
     """Return diffusion weights (CPU float) with 'model.diffusion_model.' prefix.
@@ -898,6 +866,7 @@ class NativeConvRotInt8Quantize:
             },
             "optional": {
                 "vae": ("VAE",),
+                "moss_clip_path": ("STRING", {"default": "", "multiline": False}),
             },
         }
 
@@ -926,6 +895,7 @@ class NativeConvRotInt8Quantize:
         run_benchmark,
         quantize_clip=True,  # SDXL branch default (UI input removed; SD1.5 no longer uses CLIP INT8)
         vae=None,
+        moss_clip_path="",
         **kwargs,
     ):
         import torch
@@ -1202,17 +1172,31 @@ class NativeConvRotInt8Quantize:
                     seeds = [random.randint(1, 10000000) for _ in range(num_seeds)]
 
                 if model_type == "MOSS-Image":
-                    print(
-                        "[NATIVE-MOSS BENCH] "
-                        + _moss_bench_cli(
-                            output_path,
-                            _bench_base_path or "<FP16 MOSS-Image DiT>",
-                            _comfy_root() or "<ComfyUI root>",
-                            steps, width, height, cfg,
-                            sampler_name, scheduler, prompt_text,
-                        ),
-                        flush=True,
+                    _moss_clip = (moss_clip_path or "").strip()
+                    if not _moss_clip:
+                        raise ValueError(
+                            "MOSS-Image benchmark needs moss_clip_path: the Qwen3.5-9B "
+                            "CLIP pack path that benchmark/moss_int8_traj_compare.py loads"
+                        )
+                    if not _bench_base_path:
+                        raise ValueError(
+                            "MOSS-Image benchmark needs the FP16 source path, which this "
+                            "loader did not expose"
+                        )
+                    _gate = os.path.join(
+                        _default_repo_root(), "benchmark", "moss_int8_traj_compare.py"
                     )
+                    _cmd = [
+                        sys.executable, _gate,
+                        "--fp16", _bench_base_path,
+                        "--int8", output_path,
+                        "--clip_path", _moss_clip,
+                        "--comfy_path", "ComfyUI-master",
+                        "--prompt", prompt_text,
+                        "--steps", "12", "--width", "1024", "--height", "1024",
+                        "--cfg", "1.0", "--sampler", "euler", "--scheduler", "simple",
+                    ]
+                    print("[NATIVE-MOSS BENCH] " + " ".join(_cmd), flush=True)
 
                 device = mm.intermediate_device()
                 latent_dtype = mm.intermediate_dtype() if is_sd15 else torch.float32
