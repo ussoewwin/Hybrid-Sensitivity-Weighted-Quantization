@@ -1203,13 +1203,7 @@ class NativeConvRotInt8Quantize:
 
                 if model_type == "MOSS-Image":
                     print(
-                        "[MOSS-Image BENCH] in-node trajectory bench: "
-                        f"steps={steps} cfg={cfg} seeds={len(seeds)} "
-                        f"{width}x{height} {sampler_name}/{scheduler} prompt={prompt_text!r}",
-                        flush=True,
-                    )
-                    print(
-                        "[MOSS-Image BENCH] equivalent CLI: "
+                        "[NATIVE-MOSS BENCH] "
                         + _moss_bench_cli(
                             output_path,
                             _bench_base_path or "<FP16 MOSS-Image DiT>",
