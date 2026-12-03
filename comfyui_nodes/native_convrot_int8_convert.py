@@ -200,6 +200,11 @@ def _is_power_of_4(n: int) -> bool:
     return n >= 4 and (n & (n - 1)) == 0 and math.log(n, 4) % 1 == 0
 
 
+def _default_repo_root() -> str:
+    """Repository root: the parent of the comfyui_nodes package directory."""
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 def _output_dir() -> str:
     try:
         import folder_paths
