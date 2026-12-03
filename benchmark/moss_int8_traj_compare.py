@@ -402,8 +402,8 @@ def parse_args():
         default=_DEFAULT_SEEDS,
         help="comma-separated seeds; same seed = identical noise for both models",
     )
-    ap.add_argument("--width", type=int, default=1024)
-    ap.add_argument("--height", type=int, default=1024)
+    ap.add_argument("--width", type=int, default=512)
+    ap.add_argument("--height", type=int, default=512)
     ap.add_argument("--cfg", type=float, default=1.0)
     ap.add_argument("--sampler", default="euler")
     ap.add_argument("--scheduler", default="simple")
