@@ -415,8 +415,8 @@ def parse_args():
         ),
         help="comma-separated seeds; same seed = identical noise for both models",
     )
-    ap.add_argument("--width", type=int, default=1024)
-    ap.add_argument("--height", type=int, default=1024)
+    ap.add_argument("--width", type=int, default=512)
+    ap.add_argument("--height", type=int, default=512)
     ap.add_argument("--cfg", type=float, default=7.0)
     ap.add_argument("--sampler", default="dpmpp_2m")
     ap.add_argument("--scheduler", default="karras")
