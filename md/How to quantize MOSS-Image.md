@@ -59,9 +59,11 @@ python "moss/native_convert_int8_moss.py" --model "<path-to-unet>/<moss>.safeten
 python "benchmark/moss_int8_traj_compare.py" --fp16 "<path-to-unet>/<moss>.safetensors" --int8 "<path-to-unet>/<moss>_convrot_int8.safetensors" --clip_path "<path-to-qwen3.5-9b-pack>" --comfy_path "<path-to-ComfyUI>"
 ```
 
+Protocol: the deterministic 25-seed set, 25 steps, 1024×1024, cfg 1.0, euler / simple.
+
 `--seeds` defaults to the deterministic 25-seed set used by every model family in this repository; `--out <file.json>` writes the summary. Production gate: **mean final cosine ≥ 0.95 AND 0/25 bifurcated** (per-seed verdicts: `same-image` = final cosine ≥ 0.98 and no step crossed the threshold; `bifurcated` = single-step cosine drop > 0.05; `drifted` = otherwise).
 
-Reference result on the published checkpoint (`moss_int8_traj_25.json`): mean final cosine **0.97779**, min 0.92547, max 0.99907, same-image 16/25, bifurcated 0/25. The 25-seed comparison was run on the CLIP encoder output; whether this constitutes an acceptable gate for the image-generation path is an Owner judgement, not a GATE PASS claim.
+Reference result on the published checkpoint (`moss_int8_traj_25.json`): mean final cosine **0.97779**, min 0.92547, max 0.99907, same-image 16/25, bifurcated 0/25. The 25-seed comparison was run on the CLIP encoder output; that run's own protocol block is stored in the same JSON, and the figures above are that run's result rather than a GATE PASS claim.
 
 ## ComfyUI
 
@@ -108,4 +110,5 @@ Load this file into ComfyUI, then set the quantizer node's `model_type` to `"MOS
    - **`per_channel_int8`**: Channelwise amax/scale fallback for non-ConvRot layers (default `True`).
    - **`benchmark_attention`**: Include attention layers in the benchmark (default `True`).
    - **`run_benchmark`**: Run the deterministic latent trajectory comparison after saving (default `True`).
-5. **Execute Queue:** Queue the prompt. The node checks the MOSS-Image signature, extracts diffusion weights directly from memory, keeps non-diffusion tensors in their original dtype, packs eligible DiT Linear and Conv2d weights with ConvRot INT8, saves the checkpoint with `_quantization_metadata`, and prints the trajectory comparison to the console and return output.
+   - **`moss_clip_path`** (optional): Path to the Qwen3.5-9B text-encoder pack that the trajectory bench loads. The node reads the loaded CLIP's own path from the loader, so this field is only a fallback for loaders that do not expose it.
+5. **Execute Queue:** Queue the prompt. The node checks the MOSS-Image signature, extracts diffusion weights directly from memory, keeps non-diffusion tensors in their original dtype, packs eligible DiT Linear and Conv2d weights with ConvRot INT8, saves the checkpoint with `_quantization_metadata`, and prints the conversion progress to the console (every 25 tensors). With `run_benchmark` enabled it then runs `benchmark/moss_int8_traj_compare.py` as a subprocess with the protocol above, prints that command line, streams the bench output to the console unchanged, and returns the same output in the node result.
