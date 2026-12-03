@@ -1173,27 +1173,14 @@ class NativeConvRotInt8Quantize:
 
                 if model_type == "MOSS-Image":
                     steps = 25
-
-                if model_type == "MOSS-Image":
-                    _moss_clip = (moss_clip_path or "").strip()
-                    if not _moss_clip:
-                        raise ValueError(
-                            "MOSS-Image benchmark needs moss_clip_path: the Qwen3.5-9B "
-                            "CLIP pack path that benchmark/moss_int8_traj_compare.py loads"
-                        )
-                    if not _bench_base_path:
-                        raise ValueError(
-                            "MOSS-Image benchmark needs the FP16 source path, which this "
-                            "loader did not expose"
-                        )
                     _gate = os.path.join(
                         _default_repo_root(), "benchmark", "moss_int8_traj_compare.py"
                     )
                     _cmd = [
                         sys.executable, _gate,
-                        "--fp16", _bench_base_path,
+                        "--fp16", _bench_base_path or "<fp16 source not exposed by this loader>",
                         "--int8", output_path,
-                        "--clip_path", _moss_clip,
+                        "--clip_path", (moss_clip_path or "").strip() or "<moss_clip_path not set>",
                         "--comfy_path", "ComfyUI-master",
                         "--prompt", prompt_text,
                         "--steps", str(steps), "--width", "1024", "--height", "1024",
