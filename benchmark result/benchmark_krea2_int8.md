@@ -9,6 +9,8 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 | Label | Meaning |
 |-------|---------|
+| `1on` | Bias correction **ON** (`--bias_correction`, Card 1) |
+| `1off` | Bias correction **OFF** |
 | `s+N` | `--keep_sensitive N`: top N sensitive layers reverted to BF16 by the 4-axis composite ranking (DualMonitor E[x^2] × HistCosine V5 × NVFP4 measured error × SVD Leverage) |
 | `b+N` | `--blacklist_keep N`: additional N layers reverted to BF16 from the same ranking pool |
 | `no HSWQ pack` | Native ConvRot INT8 only — no HSWQ pack benchmarked for this checkpoint |
@@ -19,16 +21,17 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ### Cross-Model Overview
 
-| Model | Setup | HSWQ Mean Cosine (↑) | Native Mean Cosine (↑) | Δ Cosine | HSWQ Mean MSE (↓) | Native Mean MSE (↓) | HSWQ Bifurcated (↓) | Native Bifurcated (↓) | Winner |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **moodyKrea2Mix_v7seBF16TYJRVol2** | s+5 | **0.97127** | 0.96393 | **+0.00734** | **0.0681** | 0.0856 | **0/25 (0%)** | 1/25 (4%) | **HSWQ** |
-| **moodyCutieMixKrea2_v40BF16** | — | **0.96453** | 0.95139 | **+0.01314** | **0.0855** | 0.1172 | **0/25 (0%)** | 2/25 (8%) | **HSWQ** |
-| **sickOllie_krea2** | s+4 b+4 | **0.97226** | 0.96882 | **+0.00344** | **0.0737** | 0.0829 | **0/25 (0%)** | 0/25 (0%) | **HSWQ** |
-| **moodyKrea2MixUncensoredV8SEGoes_v8se_bf16** | — | **0.97671** | 0.95265 | **+0.02406** | **0.0551** | 0.1119 | **0/25 (0%)** | 2/25 (8%) | **HSWQ** |
-| **DasiwaKrea2TurboRaw_cutedisasterV2Turbo_full_bf16** | s+7 | **0.96857** | 0.95439 | **+0.01418** | **0.0825** | 0.1198 | **0/25 (0%)** | 0/25 (0%) | **HSWQ** |
-| **krealism_v31Turbo** | s+5 | **0.97419** | 0.95267 | **+0.02152** | **0.0602** | 0.1107 | **0/25 (0%)** | 0/25 (0%) | **HSWQ** |
-| **Moody-Krea2-Mix-CollectorEdition** | b+5 s+2 | **0.95397** | 0.93790 | **+0.01607** | **0.1179** | 0.1570 | **1/25 (4%)** | 2/25 (8%) | **HSWQ** |
-| **Family Average** | — | **0.96879** | 0.95454 | **+0.01425** | **0.0776** | 0.1121 | **1/175 (0.6%)** | 7/175 (4.0%) | **HSWQ (7/7 models)** |
+| Model | Setup | Bias | HSWQ Mean Cosine (↑) | Native Mean Cosine (↑) | Δ Cosine | HSWQ Mean MSE (↓) | Native Mean MSE (↓) | HSWQ Bifurcated (↓) | Native Bifurcated (↓) | Winner |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **moodyKrea2Mix_v7seBF16TYJRVol2** | s+5 | 1off | **0.97127** | 0.96393 | **+0.00734** | **0.0681** | 0.0856 | **0/25 (0%)** | 1/25 (4%) | **HSWQ** |
+| **moodyCutieMixKrea2_v40BF16** | — | 1off | **0.96453** | 0.95139 | **+0.01314** | **0.0855** | 0.1172 | **0/25 (0%)** | 2/25 (8%) | **HSWQ** |
+| **sickOllie_krea2** | s+4 b+4 | 1off | **0.97226** | 0.96882 | **+0.00344** | **0.0737** | 0.0829 | **0/25 (0%)** | 0/25 (0%) | **HSWQ** |
+| **moodyKrea2MixUncensoredV8SEGoes_v8se_bf16** | — | 1off | **0.97671** | 0.95265 | **+0.02406** | **0.0551** | 0.1119 | **0/25 (0%)** | 2/25 (8%) | **HSWQ** |
+| **DasiwaKrea2TurboRaw_cutedisasterV2Turbo_full_bf16** | s+7 | 1off | **0.96857** | 0.95439 | **+0.01418** | **0.0825** | 0.1198 | **0/25 (0%)** | 0/25 (0%) | **HSWQ** |
+| **krealism_v31Turbo** | s+5 | 1off | **0.97419** | 0.95267 | **+0.02152** | **0.0602** | 0.1107 | **0/25 (0%)** | 0/25 (0%) | **HSWQ** |
+| **Moody-Krea2-Mix-CollectorEdition** | b+5 s+2 | 1off | **0.95397** | 0.93790 | **+0.01607** | **0.1179** | 0.1570 | **1/25 (4%)** | 2/25 (8%) | **HSWQ** |
+| **Moody-Cutie-Mix-V6.1.safetensors** | b+5 s+5 | 1on | **0.95774** | 0.88501 | **+0.07273** | **0.0914** | 0.2494 | **2/25 (8%)** | 7/25 (28%) | **HSWQ** |
+| **Family Average** | — | — | **0.96740** | 0.94584 | **+0.02156** | **0.0793** | 0.1293 | **3/200 (1.5%)** | 14/200 (7.0%) | **HSWQ (8/8 models)** |
 
 **Winner** = better on both mean cosine and mean MSE.
 
@@ -36,11 +39,12 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ## 2. Detailed Results per Model
 
-### 2.1. moodyKrea2Mix_v7seBF16TYJRVol2 (s+5)
+### 2.1. moodyKrea2Mix_v7seBF16TYJRVol2 (1off s+5)
 
 #### Metric Overview
 | Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
 | :--- | :--- | :--- | :--- |
+| **Bias correction** | 1off | — | — |
 | **Mean Final Cosine** (↑ better) | **0.97127** | 0.96393 | **+0.00734** |
 | **Min Final Cosine** (↑ better) | **0.93938** | 0.87902 | **+0.06036** |
 | **Max Final Cosine** (↑ better) | **0.99268** | 0.99339 | **−0.00071** |
@@ -80,11 +84,12 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ---
 
-### 2.2. moodyCutieMixKrea2_v40BF16
+### 2.2. moodyCutieMixKrea2_v40BF16 (1off)
 
 #### Metric Overview
 | Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
 | :--- | :--- | :--- | :--- |
+| **Bias correction** | 1off | — | — |
 | **Mean Final Cosine** (↑ better) | **0.96453** | 0.95139 | **+0.01314** |
 | **Min Final Cosine** (↑ better) | **0.88941** | 0.87967 | **+0.00974** |
 | **Max Final Cosine** (↑ better) | **0.99424** | 0.99071 | **+0.00353** |
@@ -124,11 +129,12 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ---
 
-### 2.3. sickOllie_krea2 (s+4 b+4)
+### 2.3. sickOllie_krea2 (1off s+4 b+4)
 
 #### Metric Overview
 | Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
 | :--- | :--- | :--- | :--- |
+| **Bias correction** | 1off | — | — |
 | **Mean Final Cosine** (↑ better) | **0.97226** | 0.96882 | **+0.00344** |
 | **Min Final Cosine** (↑ better) | **0.91630** | 0.88425 | **+0.03205** |
 | **Max Final Cosine** (↑ better) | **0.99528** | 0.99725 | **−0.00197** |
@@ -168,11 +174,12 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ---
 
-### 2.4. moodyKrea2MixUncensoredV8SEGoes_v8se_bf16
+### 2.4. moodyKrea2MixUncensoredV8SEGoes_v8se_bf16 (1off)
 
 #### Metric Overview
 | Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
 | :--- | :--- | :--- | :--- |
+| **Bias correction** | 1off | — | — |
 | **Mean Final Cosine** (↑ better) | **0.97671** | 0.95265 | **+0.02406** |
 | **Min Final Cosine** (↑ better) | **0.89544** | 0.80774 | **+0.08770** |
 | **Max Final Cosine** (↑ better) | **0.99424** | 0.99230 | **+0.00194** |
@@ -212,11 +219,12 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ---
 
-### 2.5. DasiwaKrea2TurboRaw_cutedisasterV2Turbo_full_bf16 (s+7)
+### 2.5. DasiwaKrea2TurboRaw_cutedisasterV2Turbo_full_bf16 (1off s+7)
 
 #### Metric Overview
 | Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
 | :--- | :--- | :--- | :--- |
+| **Bias correction** | 1off | — | — |
 | **Mean Final Cosine** (↑ better) | **0.96857** | 0.95439 | **+0.01418** |
 | **Min Final Cosine** (↑ better) | **0.91775** | 0.88440 | **+0.03335** |
 | **Max Final Cosine** (↑ better) | **0.99420** | 0.99179 | **+0.00241** |
@@ -256,11 +264,12 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ---
 
-### 2.6. krealism_v31Turbo (s+5)
+### 2.6. krealism_v31Turbo (1off s+5)
 
 #### Metric Overview
 | Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
 | :--- | :--- | :--- | :--- |
+| **Bias correction** | 1off | — | — |
 | **Mean Final Cosine** (↑ better) | **0.97419** | 0.95267 | **+0.02152** |
 | **Min Final Cosine** (↑ better) | **0.90386** | 0.89645 | **+0.00741** |
 | **Max Final Cosine** (↑ better) | **0.99496** | 0.99296 | **+0.00200** |
@@ -300,11 +309,12 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ---
 
-### 2.7. Moody-Krea2-Mix-CollectorEdition (b+5 s+2)
+### 2.7. Moody-Krea2-Mix-CollectorEdition (1off b+5 s+2)
 
 #### Metric Overview
 | Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
 | :--- | :--- | :--- | :--- |
+| **Bias correction** | 1off | — | — |
 | **Mean Final Cosine** (↑ better) | **0.95397** | 0.93790 | **+0.01607** |
 | **Min Final Cosine** (↑ better) | **0.67303** | 0.59658 | **+0.07645** |
 | **Max Final Cosine** (↑ better) | **0.99024** | 0.99008 | **+0.00016** |
@@ -344,7 +354,52 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ---
 
-### 2.8. gonzalomoKrea2_v40 — Native ConvRot INT8 only (`no HSWQ pack`)
+### 2.8. Moody-Cutie-Mix-V6.1.safetensors (1on b+5 s+5)
+
+#### Metric Overview
+| Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
+| :--- | :--- | :--- | :--- |
+| **Bias correction** | 1on | — | — |
+| **Mean Final Cosine** (↑ better) | **0.95774** | 0.88501 | **+0.07273** |
+| **Min Final Cosine** (↑ better) | **0.86659** | 0.60771 | **+0.25888** |
+| **Max Final Cosine** (↑ better) | **0.99538** | 0.97907 | **+0.01631** |
+| **Mean Final Latent MSE** (↓ better) | **0.0914** | 0.2494 | **−0.1580 (63% error reduction)** |
+| **Bifurcated Seeds Rate** (↓ better) | **2/25 (8%)** | 7/25 (28%) | **HSWQ reduces bifurcations** |
+| **Trajectory Verdict** | 8/25 same-image, 15/25 drifted, 2/25 bifurcated | 0/25 same-image, 18/25 drifted, 7/25 bifurcated | **HSWQ preserves trajectory structure** |
+
+#### Side-by-Side per Seed (Moody-Cutie-Mix-V6.1.safetensors)
+| Seed | HSWQ Cosine | Native Cosine | Δ Cosine (↑ better) | HSWQ MSE | Native MSE | Δ MSE (↓ better) | HSWQ Verdict | Native Verdict | Winner |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **42** | **0.98112** | 0.90780 | +0.07332 | **0.0445** | 0.2168 | −0.1723 | same-image | drifted (different image) | **HSWQ** |
+| **1337** | 0.87702 | **0.89934** | −0.02232 | 0.2761 | **0.2252** | +0.0509 | bifurcated @step 11 | drifted (different image) | **Native** |
+| **2024** | **0.97880** | 0.95509 | +0.02371 | **0.0504** | 0.1068 | −0.0564 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **8888** | 0.96110 | **0.96160** | −0.00050 | 0.0803 | **0.0796** | +0.0007 | drifted (different image) | drifted (different image) | **Native** |
+| **12345** | **0.89970** | 0.83562 | +0.06408 | **0.2163** | 0.3550 | −0.1387 | drifted (different image) | bifurcated @step 11 | **HSWQ** |
+| **45678** | **0.98269** | 0.97175 | +0.01094 | **0.0364** | 0.0592 | −0.0228 | same-image | drifted (different image) | **HSWQ** |
+| **98765** | **0.95109** | 0.88343 | +0.06766 | **0.1064** | 0.2553 | −0.1489 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **102030** | **0.99027** | 0.97329 | +0.01698 | **0.0237** | 0.0654 | −0.0417 | same-image | drifted (different image) | **HSWQ** |
+| **246810** | **0.86659** | 0.73020 | +0.13639 | **0.2807** | 0.5769 | −0.2962 | bifurcated @step 11 | bifurcated @step 11 | **HSWQ** |
+| **314159** | **0.99538** | 0.97739 | +0.01799 | **0.0107** | 0.0527 | −0.0420 | same-image | drifted (different image) | **HSWQ** |
+| **555555** | **0.97812** | 0.96062 | +0.01750 | **0.0440** | 0.0795 | −0.0355 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **777777** | **0.98234** | 0.95342 | +0.02892 | **0.0363** | 0.0960 | −0.0597 | same-image | drifted (different image) | **HSWQ** |
+| **849201** | **0.99052** | 0.97687 | +0.01365 | **0.0189** | 0.0464 | −0.0275 | same-image | drifted (different image) | **HSWQ** |
+| **1048576** | 0.91718 | **0.94290** | −0.02572 | 0.1943 | **0.1336** | +0.0607 | drifted (different image) | drifted (different image) | **Native** |
+| **2847193** | **0.98021** | 0.69324 | +0.28697 | **0.0415** | 0.6718 | −0.6303 | same-image | bifurcated @step 11 | **HSWQ** |
+| **5928104** | **0.94454** | 0.60888 | +0.33566 | **0.1105** | 0.8274 | −0.7169 | drifted (different image) | bifurcated @step 11 | **HSWQ** |
+| **7182818** | **0.96236** | 0.60771 | +0.35465 | **0.0753** | 0.8447 | −0.7694 | drifted (different image) | bifurcated @step 11 | **HSWQ** |
+| **9999999** | **0.98695** | 0.97651 | +0.01044 | **0.0265** | 0.0479 | −0.0215 | same-image | drifted (different image) | **HSWQ** |
+| **14285714** | 0.97263 | **0.97907** | −0.00644 | 0.0561 | **0.0430** | +0.0130 | drifted (different image) | drifted (different image) | **Native** |
+| **27182818** | **0.95098** | 0.94784 | +0.00314 | **0.0969** | 0.1034 | −0.0065 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **48151623** | **0.93668** | 0.85259 | +0.08409 | **0.1442** | 0.3347 | −0.1905 | drifted (different image) | bifurcated @step 11 | **HSWQ** |
+| **67391024** | **0.97304** | 0.91556 | +0.05748 | **0.0587** | 0.1855 | −0.1268 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **83910294** | **0.97751** | 0.97470 | +0.00281 | **0.0445** | 0.0503 | −0.0057 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **105829104** | 0.93406 | **0.93692** | −0.00286 | 0.1547 | **0.1477** | +0.0070 | drifted (different image) | drifted (different image) | **Native** |
+| **204858291** | **0.97253** | 0.70290 | +0.26963 | **0.0569** | 0.6293 | −0.5724 | drifted (different image) | bifurcated @step 11 | **HSWQ** |
+| **Mean** | **0.95774** | 0.88501 | **+0.07273** | **0.0914** | 0.2494 | **−0.1580** | **2/25 Bifurcated** | **7/25 Bifurcated** | **HSWQ (20/25)** |
+
+---
+
+### 2.9. gonzalomoKrea2_v40 — Native ConvRot INT8 only (`no HSWQ pack`)
 
 #### Metric Overview
 | Metric / Property | Native ConvRot INT8 (Full Model) |
@@ -363,14 +418,16 @@ Mean final cosine 0.98507 ≥ 0.98 with zero bifurcations clears the native fide
 ## 3. Key Findings and Trajectory Analysis
 
 1. **Bifurcations:**
-   Across the 7 compared checkpoints (175 seed evaluations per arm), Native ConvRot INT8 produces 7 bifurcated seeds (4.0%) — sudden single-step trajectory jumps into a completely different picture attractor basin — while HSWQ ConvRot INT8 shows **1/175 (0.6%)**. The same-image seed count rises from 43/175 (Native) to 77/175 (HSWQ).
+   Across the 8 compared checkpoints (200 seed evaluations per arm), Native ConvRot INT8 produces 14 bifurcated seeds (7.0%) — sudden single-step trajectory jumps into a completely different picture attractor basin — while HSWQ ConvRot INT8 shows **3/200 (1.5%)**. The same-image seed count rises from 43/200 (Native) to 85/200 (HSWQ).
 2. **Consistent cosine gain:**
-   The family mean final cosine is 0.96879 for HSWQ vs 0.95454 for Native (+0.01425); HSWQ is ahead on mean cosine in 7/7 models.
+   The family mean final cosine is 0.96740 for HSWQ vs 0.94584 for Native (+0.02156); HSWQ is ahead on mean cosine in 8/8 models.
 3. **Latent MSE reduction:**
-   Family mean final latent MSE is 0.0776 (HSWQ) vs 0.1121 (Native), about 31% lower error on average.
+   Family mean final latent MSE is 0.0793 (HSWQ) vs 0.1293 (Native), about 39% lower error on average.
 4. **Worst-case robustness:**
-   The worst per-model minimum cosine is 0.67303 (HSWQ, Moody-Krea2-Mix-CollectorEdition) vs 0.59658 (Native, Moody-Krea2-Mix-CollectorEdition); the HSWQ arm's deep seed sits in the same checkpoint that carries its single bifurcation, while every other checkpoint stays at or above 0.88941.
-5. **Native-only fidelity gate (`no HSWQ pack`):**
+   The worst per-model minimum cosine is 0.67303 (HSWQ, Moody-Krea2-Mix-CollectorEdition) vs 0.59658 (Native, Moody-Krea2-Mix-CollectorEdition).
+5. **Bias correction:**
+   Moody-Cutie-Mix-V6.1.safetensors is the checkpoint benchmarked with bias correction **ON** (b+5 s+5): mean final cosine 0.95774 vs 0.88501 for Native, 2/25 bifurcated vs 7/25. Every other checkpoint in the table was benchmarked with bias correction **OFF**.
+6. **Native-only fidelity gate (`no HSWQ pack`):**
    gonzalomoKrea2_v40 reaches mean final cosine 0.98507 with 20/25 same-image and 0 bifurcations under Native ConvRot INT8 alone, clearing the mean ≥ 0.98 gate in [How to quantize Krea2.md](../md/How%20to%20quantize%20Krea2.md) — no HSWQ protection pack is needed for this checkpoint.
 
 ---
@@ -385,5 +442,6 @@ Mean final cosine 0.98507 ≥ 0.98 with zero bifurcations clears the native fide
   - `same-image`: per-seed final cosine ≥ 0.98, producing virtually indistinguishable generation.
   - `drifted (different image)`: gradual, continuous deviation across steps while maintaining coherent compositional structure.
   - `bifurcated @step N`: discontinuous trajectory jump at step N.
+- **Bias correction:** `1on` = bias correction ON (Card 1), `1off` = bias correction OFF. Taken verbatim from each HSWQ run tag in `score_krea2_int8.txt`.
 - **Setup tags:** `s+N` = `--keep_sensitive N` (top N sensitive layers reverted to BF16 by the 4-axis composite ranking); `b+N` = `--blacklist_keep N` (additional N layers reverted from the same ranking pool). Taken verbatim from each HSWQ run tag in `score_krea2_int8.txt`; `—` = no tag recorded in the log. `no HSWQ pack` = native-only checkpoint (no HSWQ pack benchmarked).
 - **Protocol:** 25 fixed random seeds, 25 steps, 1024×1024, cfg 1.0, euler / simple. See [How to quantize Krea2.md](../md/How%20to%20quantize%20Krea2.md).
