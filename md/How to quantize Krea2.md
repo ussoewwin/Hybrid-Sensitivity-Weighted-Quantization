@@ -151,7 +151,8 @@ python benchmark/krea2_int8_traj_compare.py \
   --steps 12
 ```
 
-- Compares per-step latent trajectories across the 25 fixed seeds of the published runs, at 12 steps, 1024×1024, CFG=1.0, euler / simple.
+- Compares per-step latent trajectories across the repository's fixed 25 seeds, at 12 steps, 1024×1024, CFG=1.0, euler / simple.
+- The published Krea2 measurement in `benchmark result/score_krea2_int8.txt` was taken with the seed order recorded in that log; the current command uses the repository's fixed 25 seeds.
 - Calculates per-step cosine similarity and checks for trajectory bifurcations ($\Delta \text{cosine} > 0.05$).
 - Production targets: **Mean cosine $\ge 0.95$** and **0 bifurcations**.
 

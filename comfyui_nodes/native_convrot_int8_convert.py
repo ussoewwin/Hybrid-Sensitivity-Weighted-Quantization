@@ -1167,7 +1167,7 @@ class NativeConvRotInt8Quantize:
 
             if model_type == "Krea2":
                 # Krea2 trajectory bench: benchmark/krea2_int8_traj_compare.py with
-                # the Krea2 fixed seed set and 25 steps. The command line is printed
+                # the repository's fixed 25-seed set and 12 steps. The command line is printed
                 # and the bench stdout is streamed to the console unchanged.
                 _krea2_clip = _clip_source_path(clip)
                 if not (_bench_base_path and _krea2_clip):
