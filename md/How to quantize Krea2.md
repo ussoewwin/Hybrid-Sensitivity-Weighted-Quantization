@@ -70,7 +70,7 @@ python Krea2/hswq_convrot_int8_krea2_v1.5.py \
 
 ### 2. HSWQ ConvRot INT8 with Data-Driven Sensitivity Protection (Recommended: 1off)
 
-In addition to the fixed structure blacklist, reverts the top $M$ most sensitive layers (ranked by the 4-axis composite metric) back to original BF16. All Krea2 recipes standardize on **`1off`** (Card 1 Bias Correction OFF):
+In addition to the fixed structure blacklist, reverts the top $M$ most sensitive layers (ranked by the 4-axis composite metric) back to original BF16. The recipes below use **`1off`** (Card 1 Bias Correction OFF):
 
 ```bash
 python Krea2/hswq_convrot_int8_krea2_v1.5.py \
@@ -114,7 +114,7 @@ Card 1 Bias Correction (`--bias_correction`) is designed to add a compensation d
 3. **Delta Cannot be Applied or Used:**
    Because 100% of the layers converted to INT8 in Krea2 have no bias parameter (`module.bias is None`), `hswq_convrot_int8_krea2_v1.5.py` skips every layer (`no_bias`). Even if a `.bias` key were injected into the `.safetensors`, ComfyUI's Krea2 DiT loader executes standard bias-less linear operators, so injected bias tensors are ignored during forward passes.
 
-Consequently, **Card 1 Bias Correction has zero functional effect on Krea2**. All benchmark records and production recipes standardize strictly on **`1off`** (bias correction disabled). Leave `--bias_correction` omitted.
+Consequently, **Card 1 Bias Correction has zero functional effect on Krea2**: no quantized layer carries a bias tensor, so the correction applies no delta. The published benchmark table records the bias setting per run — `1off` for every checkpoint except one, which was benchmarked with `--bias_correction` (`1on`) — while the production recipes above stay on **`1off`**.
 
 ### 4-Axis Composite Ranking
 
@@ -137,21 +137,21 @@ Axis ranks are combined via a weighted geometric mean with weights derived from 
 
 ## Validation & Benchmarking
 
-### Latent Trajectory Divergence (Deterministic 20-Seed)
+### Latent Trajectory Divergence (Deterministic 25-Seed)
 
 To verify the quality and numerical stability of the quantized model against the unquantized BF16 baseline:
 
 ```bash
 python benchmark/krea2_int8_traj_compare.py \
-  --bf16 "<path-to-models>/krea2_dit.safetensors" \
+  --fp16 "<path-to-models>/krea2_dit.safetensors" \
   --int8 "<path-to-models>/krea2_dit_convrot_int8.safetensors" \
   --clip_path "<path-to-clip>/qwen3_4b_vl.safetensors" \
   --comfy_path "<path-to-ComfyUI>" \
-  --num_seeds 20 \
-  --steps 12
+  --seeds "42,1337,2024,8888,12345,45678,98765,102030,246810,314159,555555,777777,849201,1048576,2847193,5928104,7182818,9999999,14285714,27182818,48151623,67391024,83910294,105829104,204858291" \
+  --steps 25
 ```
 
-- Compares per-step latent trajectories across 20 fixed random seeds at CFG=1.0.
+- Compares per-step latent trajectories across the 25 fixed seeds of the published runs, at 25 steps, 1024×1024, CFG=1.0, euler / simple.
 - Calculates per-step cosine similarity and checks for trajectory bifurcations ($\Delta \text{cosine} > 0.05$).
 - Production targets: **Mean cosine $\ge 0.95$** and **0 bifurcations**.
 
@@ -214,5 +214,5 @@ Load this file directly into ComfyUI (or drag-and-drop the workflow PNG image) t
    - **`group_size`**: Preferred ConvRot Hadamard group size (default `256`, must be a power of 4).
    - **`convrot`**: Enable FULL ConvRot online Hadamard rotation (default `True`).
    - **`per_channel_int8`**: Channelwise amax/scale fallback for non-ConvRot layers (default `True`).
-   - **`run_benchmark`**: Automatically run the deterministic 20-seed latent trajectory comparison (12 steps, CFG=1.0) upon save (default `True`).
+   - **`run_benchmark`**: Automatically run the node's own 20-seed latent trajectory comparison (12 steps, CFG=1.0) upon save (default `True`). The published numbers in the benchmark report come from the CLI above, with 25 fixed seeds and 25 steps.
 5. **Execute Queue:** Queue the prompt. The node extracts diffusion weights directly from memory, preserves structure-sensitive layers (`first.`, `last.`, `mod.`, `norm`, `projector`, `txtfusion`, etc.) in original precision, quantizes eligible DiT Linear and Conv2d weights with Hadamard rotation, saves the checkpoint with `_quantization_metadata`, and outputs the 20-seed trajectory divergence report to the console and return output.
