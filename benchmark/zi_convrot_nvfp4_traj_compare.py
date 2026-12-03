@@ -446,7 +446,7 @@ def run_trajectory(model, positive, negative, latent, *, seed, steps, cfg,
     return xs, x0s, samples
 
 
-# 20 canonical 10-digit evaluation seeds (owner-specified; used for all SA2/NVFP4 runs)
+# The fixed 25-seed set used for all SA2/NVFP4 runs
 CANONICAL_SEEDS = [
     42, 137, 849, 2024, 7391, 18429, 53082, 149206, 382715, 826401,
     1938502, 4710928, 8391642, 15820493, 36192847, 71058294, 128491703,
@@ -486,7 +486,7 @@ def parse_args():
     ap.add_argument("--steps", type=int, default=12, help="Sampling steps")
     ap.add_argument(
         "--canonical-seeds", action="store_true",
-        help="Use the 20 canonical 10-digit seeds (overrides --seeds)",
+        help="Use the fixed 25-seed set (overrides --seeds)",
     )
     ap.add_argument(
         "--seeds", default=(

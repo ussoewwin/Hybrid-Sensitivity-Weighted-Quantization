@@ -29,12 +29,9 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 ```bash
 pip install -r requirements.txt
 pip install -U comfy_kitchen
-pip install diffusers accelerate scikit-image
 ```
 
 - `comfy_kitchen` provides the quantization kernels, layout operations, and online Hadamard activation rotation.
-- `scikit-image` is required for MSE / SSIM pixel-space evaluation.
-- `diffusers` and `accelerate` provide tensor management utilities.
 
 ---
 
@@ -42,7 +39,7 @@ pip install diffusers accelerate scikit-image
 
 HSWQ Krea2 INT8 calibration uses real text conditioning to drive the DiT during DualMonitor forward sweeps:
 
-1. **Calibration Prompts:** A text file containing prompts (one per line), e.g., `calibration_prompts_128.txt`.
+1. **Calibration Prompts:** A text file containing prompts (one per line), e.g., `sample/calibration_prompts_128.txt`.
 2. **Krea2 Text Encoder (CLIP):** The Qwen3-VL-4B checkpoint used by ComfyUI `CLIPType.KREA2` (e.g. `qwen3_4b_vl.safetensors` or `qwen3_4b_abliterated_fp16_converted.safetensors`).
 3. **ComfyUI Path:** The root directory of a ComfyUI installation that contains `comfy/ldm/krea2/model.py`.
 
@@ -60,7 +57,7 @@ Runs DualMonitor calibration (32 samples, 25 inference steps) and applies FULL C
 python Krea2/hswq_convrot_int8_krea2_v1.5.py \
   --model "<path-to-models>/krea2_dit.safetensors" \
   --output "<path-to-models>/krea2_dit_convrot_int8.safetensors" \
-  --calib_file "calibration_prompts_128.txt" \
+  --calib_file "sample/calibration_prompts_128.txt" \
   --clip_path "<path-to-clip>/qwen3_4b_vl.safetensors" \
   --comfy_path "<path-to-ComfyUI>" \
   --num_calib_samples 32 \
@@ -76,7 +73,7 @@ In addition to the fixed structure blacklist, reverts the top $M$ most sensitive
 python Krea2/hswq_convrot_int8_krea2_v1.5.py \
   --model "<path-to-models>/krea2_dit.safetensors" \
   --output "<path-to-models>/krea2_dit_convrot_int8_k15.safetensors" \
-  --calib_file "calibration_prompts_128.txt" \
+  --calib_file "sample/calibration_prompts_128.txt" \
   --clip_path "<path-to-clip>/qwen3_4b_vl.safetensors" \
   --comfy_path "<path-to-ComfyUI>" \
   --keep_sensitive 15 \
@@ -207,7 +204,7 @@ Load this file directly into ComfyUI (or drag-and-drop the workflow PNG image) t
 
 1. **Load Model:** Connect the `MODEL` output from `UNetLoader` (or `Load Diffusion Model`) to the `model` input of the **`Native ConvRot INT8 Quantize`** node.
 2. **Connect CLIP:** Connect `CLIP` from `CLIPLoader` (e.g. `qwen3_4b_vl.safetensors`, CLIPType `krea2`) to the `clip` input.
-3. **Optional VAE:** Connect `VAE` from `VAELoader` to the optional `vae` input for decoded SSIM measurement.
+3. **Optional VAE:** the optional `vae` input is not read; the benchmark compares latents only.
 4. **Configure Parameters:**
    - **`model_type`**: Select **`"Krea2"`**.
    - **`benchmark_prompt`**: Prompt text used during the automated benchmark (multiline text, defaults to `"masterpiece, best quality, 1girl, solo, standing, simple background"`).
@@ -215,5 +212,5 @@ Load this file directly into ComfyUI (or drag-and-drop the workflow PNG image) t
    - **`group_size`**: Preferred ConvRot Hadamard group size (default `256`, must be a power of 4).
    - **`convrot`**: Enable FULL ConvRot online Hadamard rotation (default `True`).
    - **`per_channel_int8`**: Channelwise amax/scale fallback for non-ConvRot layers (default `True`).
-   - **`run_benchmark`**: Automatically run the Krea2 trajectory benchmark after saving (default `True`). The node runs `benchmark/krea2_int8_traj_compare.py` with the 25 fixed seeds and 12 steps of the CLI command above, prints that command line, and streams the bench output to the console.
-5. **Execute Queue:** Queue the prompt. The node extracts diffusion weights directly from memory, preserves structure-sensitive layers (`first.`, `last.`, `mod.`, `norm`, `projector`, `txtfusion`, etc.) in original precision, quantizes eligible DiT Linear and Conv2d weights with Hadamard rotation, saves the checkpoint with `_quantization_metadata`, and outputs the trajectory divergence report to the console and return output.
+   - **`run_benchmark`**: Automatically run the Krea2 trajectory benchmark after saving (default `True`). The node runs `benchmark/krea2_int8_traj_compare.py` with the 25 fixed seeds and 12 steps of the CLI command above, prints that command line, and streams the bench output to the console. `benchmark_attention` is not used for Krea2: the bench runs as a subprocess with the script's default attention (sdpa).
+5. **Execute Queue:** Queue the prompt. The node extracts diffusion weights directly from memory, keeps the keys containing `first.`, `last.` or `mod.`, every float32 weight and every non-diffusion (text encoder / VAE) tensor in original precision, quantizes the remaining DiT Linear and Conv2d weights with Hadamard rotation (per-channel INT8), saves the checkpoint with `_quantization_metadata`, and outputs the trajectory divergence report to the console and return output.

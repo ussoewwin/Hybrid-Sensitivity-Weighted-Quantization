@@ -232,7 +232,7 @@ python clip_convert/convert_clip_convrot_int8.py \
 
 ### SAM 3 / SAM 3.1 Multiplex Models
 Quantized SAM 3 and SAM 3.1 checkpoints stamped with `int8_tensorwise` and `comfy_quant` are **100% natively supported** by ComfyUI:
-- Place the generated `sam3_convrot_int8.safetensors` or `sam3.1_multiplex_hswq_convrot_int8.safetensors` in `ComfyUI/models/unet/` or `ComfyUI/models/diffusion_models/`.
+- Place the generated `sam3_convrot_int8.safetensors` or `sam3.1_multiplex_convrot_int8.safetensors` in `ComfyUI/models/unet/` or `ComfyUI/models/diffusion_models/`.
 - Load them using the standard **`UNetLoader`** (or **`Load Diffusion Model`**).
 - Connect directly to downstream SAM segmentation / video tracking nodes. ComfyUI automatically utilizes native INT8 Tensor Core acceleration.
 - For a higher-quality SAM 3.1 pack, see *Higher-quality packs* below.

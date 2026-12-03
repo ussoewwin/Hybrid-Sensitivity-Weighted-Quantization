@@ -877,7 +877,7 @@ if __name__ == "__main__":
         default=True,
         help=(
             "After save, run benchmark/sdxl_int8_traj_compare.py with "
-            "--fp16=--model/--input --int8=--output across 25 random seeds (steps=25). "
+            "--fp16=--model/--input --int8=--output across the fixed 25 seeds (steps=25). "
             "Pass --no-bench to skip."
         ),
     )

@@ -14,7 +14,7 @@ for this hybrid. The reverse method stays in the low-error regime where additivi
 
 **Validation is done with the deterministic 25-seed latent-trajectory comparison**
 (per-step cosine + bifurcation detection); the production gate is **cosine mean ≥ 0.95 and
-0/20 bifurcated**, measured with **SA2 (SageAttention2) attention acceleration**
+0/25 bifurcated**, measured with **SA2 (SageAttention2) attention acceleration**
 (`--attention sage2`) in **TC (W4A4)** mode after `input_scale` calibration. That
 **SA2 + TC** pair is the accelerated production configuration, and it is the only
 configuration a gate result is valid for. Scores are
@@ -101,7 +101,7 @@ Anything that runs this flow needs, regardless of environment:
 | CUDA GPU, **≥ 12 GB VRAM** | run **one process at a time**; concurrent runs exhaust VRAM |
 | Python with **PyTorch (CUDA)** | the exact install command depends on your CUDA version |
 | This repository | clone it; it bundles the ComfyUI checkout in `ComfyUI-master/` (read-only — never modify it) |
-| Runtime packages | `pip install -r requirements.txt` (ComfyUI runtime) and `pip install -U comfy_kitchen` (NVFP4 layout). If your Python lacks them, also install `scikit-image` (SSIM benchmark) |
+| Runtime packages | `pip install -r requirements.txt` (ComfyUI runtime) and `pip install -U comfy_kitchen` (NVFP4 layout) |
 | Base UNet | the original fp16/bf16 Z Image `.safetensors` (`<base>`) |
 | Text encoder | a Qwen3-4B text encoder `.safetensors` (`<clip>`), needed from Step 2 onward |
 | Disk | keep **≥ 40 GB free** (base 12.3 + INT8 5.7 + hybrid 4.8 + calib 4.8 + native 4.5 GB during a run) |
@@ -112,7 +112,6 @@ Anything that runs this flow needs, regardless of environment:
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 pip install -r requirements.txt
 pip install -U comfy_kitchen
-pip install scikit-image
 ```
 
 A **VAE is not needed**: the validation works in latent space (no decoded-SSIM step).
@@ -147,14 +146,14 @@ On Windows, set `PYTHONIOENCODING=utf-8` in the shell to avoid cp932 decode erro
   ▼
 <hybrid>  (K lowest-impact layers → NVFP4, rest INT8)
   │
-  ├─ Step 4: native_convert_nvfp4_zi.py --model <base> --output <native>   (comparison model)
+  ├─ Step 4: Z_Image/native_convert_nvfp4_zi.py --model <base> --output <native>   (comparison model)
   ▼
   │ Step 5: Z_Image/calib_input_scale_nvfp4.py <base> <hybrid> <calib> --prompts sample/calibration_prompts_128.txt --samples 128
   ▼
 <calib>  (hybrid + *.input_scale, REQUIRED for TC/W4A4)
   │ Step 6: benchmark/zi_convrot_nvfp4_traj_compare.py --tc --attention sage2 (25 seeds × 12 steps)
   ▼
-PASS iff final-cosine mean ≥ 0.95 and 0/20 bifurcated  →  else change <K> (Step 8)
+PASS iff final-cosine mean ≥ 0.95 and 0/25 bifurcated  →  else change <K> (Step 8)
   │ Step 7: same traj_compare on <native> WITHOUT --tc (auto parity) — comparison baseline
   ▼
 Step 9: upload + cleanup
@@ -227,7 +226,7 @@ conf `{"format": "nvfp4", "convrot": true, "convrot_groupsize": 256}`. Weights a
 ## Step 4. Native full-NVFP4 (comparison baseline)
 
 ```bash
-python native_convert_nvfp4_zi.py --model "<base>" --output "<native>"
+python Z_Image/native_convert_nvfp4_zi.py --model "<base>" --output "<native>"
 ```
 
 - All 180 Linear layers → NVFP4 (ConvRot ON, Z-Image-Turbo profile). Output ≈ 4.2 GiB.
@@ -309,7 +308,7 @@ GEMM MODE: TC (W4A4 TensorCore)
 ------------------------------------------------------------------------
 ```
 
-- **PASS** iff `mean ≥ 0.95` and `bifurcated seeds : 0/20`.
+- **PASS** iff `mean ≥ 0.95` and `bifurcated seeds : 0/25`.
 - **Always check the `GEMM MODE:` line.** If it says PARITY, the `--tc` force did not take effect or
   `input_scale` keys are missing — fix before judging.
 - **Always check the SA2 lines.** Before the report the run prints
@@ -345,7 +344,7 @@ python benchmark/zi_convrot_nvfp4_traj_compare.py \
 with K, quality can recover then fail again). Search **sequentially, 10 at a time, one process at a time**:
 
 1. Start at **K = 90** → Step 3 → Step 5 → Step 6.
-2. nv90 **passes** (mean ≥ 0.95, 0/20 bifurcated) → raise K by 10 (nv100, nv110, ...) and repeat.
+2. nv90 **passes** (mean ≥ 0.95, 0/25 bifurcated) → raise K by 10 (nv100, nv110, ...) and repeat.
    The answer is the **largest K that still passes** — keep raising until it fails.
 3. nv90 **fails** → lower K by 10 (nv80, nv70, ...) until it passes; that K is the answer.
 4. **Any K with bifurcated > 0 is rejected**, even if the mean ≥ 0.95.
@@ -405,13 +404,13 @@ then run `python upload.py`.
 | `Z_Image/native_convert_int8_convrot_zi.py` | Step 1 — ConvRot INT8 (prerequisite, see [How to quantize Z Image.md](How%20to%20quantize%20Z%20Image.md)) |
 | `Z_Image/diag_impact.py` | Step 2 — per-layer NVFP4 trajectory impact → `<impact>.json` |
 | `Z_Image/gen_reverse_nvfp4.py` | Step 3 — reverse hybrid converter (K lowest-impact layers → NVFP4) |
-| `native_convert_nvfp4_zi.py` | Step 4 — native full-NVFP4 comparison model |
+| `Z_Image/native_convert_nvfp4_zi.py` | Step 4 — native full-NVFP4 comparison model |
 | `Z_Image/calib_input_scale_nvfp4.py` | Step 5 — `input_scale = amax / 2688` calibration (enables TC/W4A4) |
 | `benchmark/zi_convrot_nvfp4_traj_compare.py` | Steps 6–7 — deterministic 25-seed per-step trajectory divergence (cosine, bifurcation, GEMM-mode counters, SA2 attention via `--attention sage2`) |
 | `sample/calibration_prompts_128.txt` | default prompt set used by Step 5 |
 | `upload.py` | Step 9 — Hugging Face upload template |
 
-**Dependencies:** `comfy-kitchen` (NVFP4 layout), `safetensors`, `scikit-image`, `tqdm`,
+**Dependencies:** `comfy-kitchen` (NVFP4 layout), `safetensors`, `tqdm`,
 `transformers` (Step 4), `psutil` (traj_compare), plus the ComfyUI runtime (`requirements.txt`,
 used via the bundled `ComfyUI-master/` tree). Run Step 2 from the clone root; run Steps 6–7 with
 `--comfy_path "ComfyUI-master"` (or an absolute path).

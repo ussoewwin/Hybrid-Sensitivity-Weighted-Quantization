@@ -48,7 +48,7 @@ re-measured for every model and are **not transferable**.
 | Method | Type | Description | Ready-to-Use Workflow |
 |---|---|---|---|
 | **[Method 1: CLI Pipeline](#method-1-cli-pipeline-full-reverse-hybrid-flow-steps-1-5)** | CLI | Full reverse-hybrid CLI automation (Step 1 Diag Impact → Step 2 Reverse Hybrid → Step 3 Trajectory Gate) | `sdxl/auto_reverse_int8_sdxl.py` |
-| **[Method 2: HSWQ ComfyUI Nodes](#method-2-comfyui-nodes)** | GUI (HSWQ) | In-workflow reverse hybrid: `HSWQ SDXL Diag Impact` + `HSWQ Quantize ConvRot INT8` | [**`sample workflow/hswq sdxl convrot int8.json`**](../sample%20workflow/hswq%20sdxl%20convrot%20int8.json) |
+| **[Method 2: HSWQ ComfyUI Nodes](#method-2-comfyui-nodes)** | GUI (HSWQ) | In-workflow reverse hybrid: `HSWQ Diag Impact (ConvRot INT8)` + `HSWQ Quantize ConvRot INT8` | [**`sample workflow/hswq sdxl convrot int8.json`**](../sample%20workflow/hswq%20sdxl%20convrot%20int8.json) |
 | **[Method 3: Native ConvRot INT8](#method-3-native-convrot-int8-ab-baseline)** | GUI (Native) | Full-layer INT8 A/B comparison baseline via `Native ConvRot INT8 Quantize` node | [**`sample workflow/native convrot int8.json`**](../sample%20workflow/native%20convrot%20int8.json) |
 
 - **HSWQ SDXL Sample Workflow:** [**`sample workflow/hswq sdxl convrot int8.json`**](../sample%20workflow/hswq%20sdxl%20convrot%20int8.json) (Workflow image: [`png/hswq sdxl.png`](../png/hswq%20sdxl.png))
@@ -70,7 +70,7 @@ step.
 | **same-image** | **≥ 0.98** | final cosine high enough to call it the same picture |
 | **PASS** | **mean ≥ 0.95 AND bifurcated = 0/25** | production gate for 25 fixed seeds × 25 steps |
 
-- **Fixed 25-seed random set** (the script default — always use it; do not cherry-pick seeds):
+- **Fixed 25-seed set** (the script default — always use it; do not cherry-pick seeds):
   `42,137,849,2024,7391,18429,53082,149206,382715,826401,1938502,4710928,8391642,15820493,`
   `36192847,71058294,128491703,285039184,491730285,762019483,938174026,1409285713,2683910547,3851729406,4195820371`
 - **Fixed steps:** `--steps 25` (the script default is 25).
@@ -323,10 +323,10 @@ artifact).
 
 ## Method 2: ComfyUI Nodes
 
-### 1. `HSWQ SDXL Diag Impact` + `HSWQ Quantize ConvRot INT8` (Recommended In-Workflow)
+### 1. `HSWQ Diag Impact (ConvRot INT8)` + `HSWQ Quantize ConvRot INT8` (Recommended In-Workflow)
 
 <p align="center">
-  <img src="../png/hswq%20sdxl.png" alt="ComfyUI HSWQ SDXL Diag Impact + Quantize ConvRot INT8 Workflow" width="800">
+  <img src="../png/hswq%20sdxl.png" alt="ComfyUI HSWQ Diag Impact (ConvRot INT8) + Quantize ConvRot INT8 Workflow" width="800">
 </p>
 
 > - **Sample Workflow:** [**`sample workflow/hswq sdxl convrot int8.json`**](../sample%20workflow/hswq%20sdxl%20convrot%20int8.json)
@@ -340,8 +340,8 @@ within ComfyUI, without manual terminal commands.
 #### Node Setup & Wiring
 
 1. **`Load Checkpoint`**: Load the target SDXL FP16 checkpoint (e.g. `waiIllustriousSDXL_v170.safetensors`).
-   - Connect **`MODEL` / `CLIP` / `VAE`** to **`HSWQ SDXL Diag Impact`** (`model` / `clip`) and to **`HSWQ Quantize ConvRot INT8`** (`model` / `clip` / `vae`).
-2. **`HSWQ SDXL Diag Impact`** (category `HSWQ/Quantize`): runs the Step 1 measurement for the connected MODEL.
+   - Connect **`MODEL` / `CLIP` / `VAE`** to **`HSWQ Diag Impact (ConvRot INT8)`** (`model` / `clip`) and to **`HSWQ Quantize ConvRot INT8`** (`model` / `clip` / `vae`).
+2. **`HSWQ Diag Impact (ConvRot INT8)`** (category `HSWQ/Quantize`, `model_type = "SDXL"`): runs the Step 1 measurement for the connected MODEL.
    - Connect its **`impact_json`** output → `Switch (Any)` `input1`.
    - Widget values (production recipe): `steps 25` / `seed 42` / `width 1024` / `height 1024` / `cfg 7.0` / `sampler dpmpp_2m` / `scheduler karras` / `group_size 256`.
    - This stage is the slow one (715 pool layers × 25-step trajectories; the per-step sampling bar is now visible in the log).
@@ -362,10 +362,10 @@ within ComfyUI, without manual terminal commands.
 | `num_calib_samples` | `32` | Mandatory r32 recipe. |
 | `num_inference_steps` | `25` | Steps per calibration sample. |
 | `group_size` | `256` | ConvRot Hadamard rotation block size (power of 4). |
-| `bias_correction` | `true` | Step 2 systematic INT8 bias cancellation (script reference flow uses it). |
+| `bias_correction` | node default `false` | Step 2 systematic INT8 bias cancellation. The Step 2 CLI reference flow passes `--bias_correction`; enable it to reproduce that flow. |
 | `run_benchmark` | `true` | Automated 25-seed deterministic trajectory gate on the FINAL pack (CLIP INT8 included). |
 | `impact_json` | — | Input terminal: the Step 1 impact json (fresh or stored). |
-| `k_layers` | `60` | K lowest-impact pool layers to convert (search per checkpoint, one process at a time). |
+| `k_layers` | node default `80` | K lowest-impact pool layers to convert (search per checkpoint, one process at a time). The widget is shared with the SD1.5 branch, whose production value is 80; start the SDXL search of Step 4 at `60`. |
 
 Widgets used only by the SD1.5 branch (`fp16_budget_mb`, `convrot`) are ignored in the SDXL branch.
 
@@ -388,20 +388,23 @@ Widgets used only by the SD1.5 branch (`fp16_budget_mb`, `convrot`) are ignored 
 > - **Sample Workflow:** [**`sample workflow/native convrot int8.json`**](../sample%20workflow/native%20convrot%20int8.json)
 > - **HSWQ Pipeline:** Full reverse-hybrid setup at [Method 2: HSWQ SDXL Reverse Hybrid](#method-2-comfyui-nodes) ([`sample workflow/hswq sdxl convrot int8.json`](../sample%20workflow/hswq%20sdxl%20convrot%20int8.json))
 
-The shared native node (`comfyui_nodes/native_convrot_int8_convert.py`, engine
-`sdxl/native_convert_int8_sdxl.py`) supports SDXL alongside the other families:
+The shared native node (`comfyui_nodes/native_convrot_int8_convert.py`, the same
+algorithm as `sdxl/native_convert_int8_sdxl.py` — the node packs in memory and does
+not import that script) supports SDXL alongside the other families. The SDXL branch
+also quantizes the checkpoint's CLIP-L / CLIP-G weights to ConvRot INT8 under the
+rule-based FP16 protection set.
 
 | Parameter | Value | Description |
 |---|---|---|
 | `model_type` | `SDXL` | Native engine branch (`native_convert_int8_sdxl.py`). |
 | `model` / `clip` | — | MODEL + CLIP inputs: connect a standard `Load Checkpoint`. |
-| `vae` | *(optional VAE input)* | VAE forward hook setup; pass it when the source checkpoint bundles one. |
+| `vae` | *(optional VAE input)* | not read; the in-node benchmark compares latents only. |
 | `benchmark_prompt` | *(default)* | Prompt used by the in-node post-convert benchmark. |
 | `output_path` | *(empty)* | Output path of the native pack (`<stem>_native_convrot_int8.safetensors`). |
 | `group_size` | `256` | ConvRot Hadamard group size. |
 | `convrot` | `true` | FULL ConvRot rotation on all converted layers. |
 | `per_channel_int8` | `true` | Per-channel weight scales. |
-| `benchmark_attention` | `true` | Run the in-node benchmark attention paths. |
+| `benchmark_attention` | `true` | Run the quantized branch of the in-node benchmark with SageAttention2; the FP16 baseline always runs on ComfyUI attention. |
 | `run_benchmark` | `true` | In-node post-convert benchmark (latent trajectory). |
 
 Wiring:
@@ -410,9 +413,9 @@ Wiring:
 [Load Checkpoint] ─MODEL/CLIP(/VAE)→ [Native ConvRot INT8 Quantize]
 ```
 
-After queueing, the node runs the same engine as the CLI method and prints the
-conversion summary (converted layer count, INT8/F16 split, module breakdown) plus the
-in-node benchmark into the log.
+After queueing, the node prints `Saved: <path>` / `layers=<N> convrot=<N> plain_int8=<N>` /
+`UNet: convrot=... group_size=... linear=<N> conv2d=<N> plain=<N> kept=<N>`, then the
+in-node benchmark (per-step trajectory rows and the 25-seed summary) into the log.
 
 ### 2. Native CLI (equivalent)
 
@@ -467,7 +470,7 @@ reverse hybrid.
 | `sdxl/gen_reverse_int8_sdxl.py` | Step 2 alternative — same conversion with the newer boundary set |
 | `sdxl/auto_reverse_int8_sdxl.py` | one-command driver (Step 1 → Step 2 → optional 25-seed gate); `--legacy-gen` selects v1.1 |
 | `benchmark/sdxl_int8_traj_compare.py` | Step 3 — deterministic 25-seed per-step trajectory divergence (cosine, bifurcation) |
-| `comfyui_nodes/hswq_sdxl_diag_impact.py` | ComfyUI node — HSWQ SDXL Diag Impact (Step 1 trajectory measurement) |
+| `comfyui_nodes/hswq_sdxl_diag_impact.py` | ComfyUI node — HSWQ Diag Impact (ConvRot INT8) (Step 1 trajectory measurement) |
 | `comfyui_nodes/hswq_sdxl_load_impact_json.py` | ComfyUI node — HSWQ Load Diag Impact Json (reuses saved impact JSON) |
 | `comfyui_nodes/hswq_sd15_quantize.py` | ComfyUI node — HSWQ Quantize ConvRot INT8 (Step 2 UNet + Step 2b CLIP + Step 3 gate) |
 | `sample workflow/hswq sdxl convrot int8.json` | ComfyUI sample workflow — HSWQ SDXL Reverse Hybrid ConvRot INT8 pipeline |

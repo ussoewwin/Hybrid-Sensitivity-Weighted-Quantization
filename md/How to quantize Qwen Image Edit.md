@@ -25,18 +25,17 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 ```bash
 pip install -r requirements.txt
 pip install -U comfy_kitchen
-pip install scikit-image
 ```
 
-`scikit-image` is required for SSIM and benchmark comparisons. `comfy_kitchen` provides the quantization kernels and layout operations.
+`comfy_kitchen` provides the quantization kernels and layout operations.
 
 ## Quantize a Qwen Image Edit model (CLI)
 
 Replace every `<...>` placeholder with a real path on your machine. `--model` and `--input` are aliases for the same argument.
 
-**Default flow:** convert → save → run the post-convert benchmark automatically (`--fp16` = `--model`, `--fp8` = `--output`). You do **not** need a second manual bench command after a normal run.
+**Default flow:** convert → save → run the post-convert benchmark automatically (`--fp16` = `--model`, `--int8` = `--output`). You do **not** need a second manual bench command after a normal run.
 
-Required: **`--model`**, **`--output`**, **`--per_channel_int8`**, **`--clip_path`**, **`--comfy_path`** only. Tokenizer uses ComfyUI-bundled `comfy/text_encoders/qwen25_tokenizer` under `--comfy_path`.
+Arguments in the command: **`--model`**, **`--output`**, **`--per_channel_int8`**, **`--clip_path`**, **`--comfy_path`** only (**`--model`** and **`--output`** are required by the converter; **`--clip_path`** and **`--comfy_path`** are required by the post-convert bench, which is on by default). Tokenizer uses ComfyUI-bundled `comfy/text_encoders/qwen25_tokenizer` under `--comfy_path`.
 
 ```bash
 python "Qwen Image/native_convert_int8_convrot_qwen.py" --model "<path-to-unet>/<qwen_image_edit>.safetensors" --output "<path-to-unet>/<qwen_image_edit>_convrot_int8.safetensors" --per_channel_int8 --clip_path "<path-to-qwen2.5-vl-7b>" --comfy_path "<path-to-ComfyUI>"
@@ -46,8 +45,8 @@ python "Qwen Image/native_convert_int8_convrot_qwen.py" --model "<path-to-unet>/
 
 - **FULL ConvRot** (Linear + Conv2d when `in_dim` is divisible by a power-of-4 group size) is **ON by default**. Pass `--no-convrot` only for plain INT8 without ConvRot.
 - **`--per_channel_int8`:** use per-out-channel amax/scale instead of a single per-tensor scale when packing layers that do **not** go through ConvRot. Under default FULL ConvRot, almost all eligible Linear/Conv2d already use rotate + per-channel scale, so this flag has **little effect** in practice; keep it as **insurance** for any remaining non-ConvRot packs. Format tag stays `int8_tensorwise`.
-- **Bias correction (optional):** `--bias_correction` + `--calib_file <prompts.txt>` applies Card 1 (`bias += -(W_q - W) @ mu_x`) on all INT8 Linear/Conv. Requires calibration prompts. `--num_calib_samples` (default 32) and `--num_inference_steps` (default 25) control calibration.
-- **Post-convert bench:** **ON by default**. After save, the script runs the fidelity benchmark with the same `--clip_path` / `--comfy_path` (prompt/steps/seed fixed inside). Pass `--no-bench` to skip.
+- **Bias correction (Card 1):** `--bias_correction` + `--calib_file <prompts.txt>` applies Card 1 (`bias += -(W_q - W) @ mu_x`) on all INT8 Linear/Conv. Requires calibration prompts. `--num_calib_samples` (default 32) and `--num_inference_steps` (default 25) control calibration. This path loads `quantize_sdxl_hswq_v3.0.py` from the repository root, which is not in the current tree, so the option stops with `FileNotFoundError` in the current tree.
+- **Post-convert bench:** **ON by default**. After save, the script runs `benchmark/qwen_image_edit_traj_compare.py` with its defaults (the fixed 25 seeds, 25 steps, sdpa attention) and the same `--clip_path` / `--comfy_path`. Pass `--no-bench` to skip.
 - **ComfyUI:** Load the ConvRot INT8 output with the **standard ComfyUI loader**.
 
 ## Quantize a Qwen Image Edit model via ComfyUI (Node)
@@ -79,12 +78,13 @@ git clone https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization.
    - **`convrot`**: Enable FULL ConvRot online Hadamard rotation (default `True`).
    - **`per_channel_int8`**: Channelwise amax/scale fallback for non-ConvRot layers (default `True`).
    - **`run_benchmark`**: Automatically run a 25-seed trajectory-divergence benchmark (per-step latent cosine, bifurcation detection) upon save (default `True`).
-   - **Benchmark protocol:** the repository's fixed 25-seed set, 25 steps, 1024×1024, cfg 2.5, euler / simple — the defaults of `benchmark/qwen_image_edit_traj_compare.py`, which the node runs with the same values.
+   - **Benchmark protocol:** the repository's fixed 25-seed set, 25 steps, 1024×1024, cfg 2.5, euler / simple — the same values as the defaults of `benchmark/qwen_image_edit_traj_compare.py`.
+   - **`benchmark_attention`**: run the quantized branch of the node's benchmark with SageAttention2 (default `True`); the FP16 baseline always runs on ComfyUI attention.
 4. **Execute Queue:** Run the prompt queue. The node extracts diffusion weights directly from memory, performs Hadamard rotation and INT8 symmetric quantization, saves the model checkpoint with `_quantization_metadata`, and outputs the benchmark report to the console.
 
 ### Benchmark output (node)
 
-The 25-seed benchmark reports per-step latent trajectory divergence between the BF16 baseline and the ConvRot INT8 model:
+The 25-seed benchmark reports per-step latent trajectory divergence between the FP16 baseline and the ConvRot INT8 model:
 
 ```
 === BENCHMARK (25 Fixed Seeds, per-step trajectory) ===
@@ -97,7 +97,7 @@ same-image seeds : 25/25
 bifurcated seeds : 0/25
 ```
 
-- **`same-image`** = final latent cosine ≥ 0.98 (trajectory converged to the same image as BF16)
+- **`same-image`** = final latent cosine ≥ 0.98 (trajectory converged to the same image as the FP16 baseline)
 - **`bifurcated`** = single-step cosine drop > 0.05 (trajectory jumped to a different image)
 - **`drifted`** = gradual divergence below the same-image threshold
 

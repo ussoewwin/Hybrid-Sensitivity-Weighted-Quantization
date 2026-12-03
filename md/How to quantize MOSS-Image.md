@@ -100,7 +100,7 @@ Load this file into ComfyUI, then set the quantizer node's `model_type` to `"MOS
 
 1. **Load Model:** Connect the `MODEL` output from `UNetLoader` (or `Load Diffusion Model`) to the `model` input of the **`Native ConvRot INT8 Quantize`** node.
 2. **Connect CLIP:** Connect `CLIP` from `CLIPLoader` with the Qwen3.5-9B text encoder pack (`CLIPType` `MOSS_IMAGE`) to the `clip` input.
-3. **Optional VAE:** Connect `VAE` from `VAELoader` to the optional `vae` input. MOSS-Image has no embedded VAE, so a VAE is only needed if you want a decoded preview.
+3. **Optional VAE:** the optional `vae` input is not read; the node's benchmark compares latents only.
 4. **Configure Parameters:**
    - **`model_type`**: Select **`"MOSS-Image"`**.
    - **`benchmark_prompt`**: Prompt text used during the automated benchmark (multiline text).
@@ -108,7 +108,7 @@ Load this file into ComfyUI, then set the quantizer node's `model_type` to `"MOS
    - **`group_size`**: Preferred ConvRot Hadamard group size (default `256`, must be a power of 4).
    - **`convrot`**: Enable FULL ConvRot online Hadamard rotation (default `True`).
    - **`per_channel_int8`**: Channelwise amax/scale fallback for non-ConvRot layers (default `True`).
-   - **`benchmark_attention`**: Include attention layers in the benchmark (default `True`).
+   - **`benchmark_attention`**: not used for MOSS-Image (the benchmark runs as a subprocess of `benchmark/moss_int8_traj_compare.py` with the script's default attention).
    - **`run_benchmark`**: Run the deterministic latent trajectory comparison after saving (default `True`).
    - **`moss_clip_path`** (optional): Path to the Qwen3.5-9B text-encoder pack that the trajectory bench loads. The node reads the loaded CLIP's own path from the loader, so this field is only a fallback for loaders that do not expose it.
 5. **Execute Queue:** Queue the prompt. The node checks the MOSS-Image signature, extracts diffusion weights directly from memory, keeps non-diffusion tensors in their original dtype, packs eligible DiT Linear and Conv2d weights with ConvRot INT8, saves the checkpoint with `_quantization_metadata`, and prints the conversion progress to the console (every 25 tensors). With `run_benchmark` enabled it then runs `benchmark/moss_int8_traj_compare.py` as a subprocess with the protocol above, prints that command line, streams the bench output to the console unchanged, and returns the same output in the node result.

@@ -1,4 +1,4 @@
-"""Simple SDXL UNet INT8 convert + Card 1 Bias Correction + Card 3 per-channel.
+"""Z Image (NextDiT) UNet INT8 convert + Card 1 Bias Correction + Card 3 per-channel.
 
 Pack:
   default              symmetric per-tensor (amax / 127)
@@ -21,9 +21,9 @@ This script is the FULL ConvRot converter (default ON):
   Never scalar+stamp on ConvRot layers. Use --no-convrot only to pack plain INT8.
 
 Post-convert bench (default ON): after save, subprocess
-  benchmark/zi_int8_bench.py (--fp16 <input> --fp8 <output> --clip_path
-  --comfy_path required; tokenizer from ComfyUI-bundled qwen25_tokenizer;
-  optional --vae; prompt/steps=12/seed=42 fixed inside). Pass --no-bench to skip.
+  benchmark/zi_traj_compare.py (--fp16 <input> --fp8 <output> --clip_path
+  --comfy_path; tokenizer from ComfyUI-bundled qwen25_tokenizer; steps / seeds /
+  cfg / sampler are the script defaults). Pass --no-bench to skip.
 """
 from __future__ import annotations
 
@@ -291,12 +291,6 @@ def _release_vram(label: str = "post-convert") -> None:
         print(f"[*] VRAM clear ({label}): done")
 
 
-# Exact --prompt / --steps from benchmark/zi_int8_bench.py defaults (fixed; not CLI).
-_FIXED_ZI_INT8_BENCH_PROMPT = "masterpiece, best quality, 1girl, solo, standing, simple background"
-_FIXED_ZI_INT8_BENCH_STEPS = 12
-_FIXED_ZI_INT8_BENCH_SEED = 42
-
-
 def run_post_convert_zi_int8_bench(
     *,
     script_dir: str,
@@ -306,18 +300,26 @@ def run_post_convert_zi_int8_bench(
     comfy_path: str,
     vae_path: str | None = None,
 ) -> int:
-    """After save: subprocess benchmark/zi_int8_bench.py.
+    """After save: subprocess benchmark/zi_traj_compare.py with its defaults.
 
-    Bench argv:
-      --fp16 <input> --fp8 <INT8> --clip_path --comfy_path
-      [--vae] --prompt --steps 12 --seed 42
+    Bench argv: --fp16 <input> --fp8 <INT8> --clip_path --comfy_path.
+    Steps (12), the fixed 25-seed set, cfg, sampler and scheduler are the
+    script's defaults, i.e. the same values as the gate command in the how-to.
+    --attention stays at the script default (sdpa), so this run is a smoke
+    test; the gate is the explicit --attention sage2 run.
     Tokenizer comes from ComfyUI-bundled qwen25_tokenizer under --comfy_path.
     """
     bench_script = os.path.join(
-        script_dir, "benchmark", "zi_int8_bench.py"
+        script_dir, "benchmark", "zi_traj_compare.py"
     )
     if not os.path.isfile(bench_script):
         print(f"[FATAL] Post-convert bench script not found: {bench_script}")
+        return 1
+    if vae_path:
+        print(
+            "[FATAL] Post-convert bench takes no --vae: "
+            "benchmark/zi_traj_compare.py compares latents only"
+        )
         return 1
     if not os.path.isfile(fp16_path):
         print(f"[FATAL] Post-convert bench: FP16 (--model) missing: {fp16_path}")
@@ -339,7 +341,7 @@ def run_post_convert_zi_int8_bench(
         print(f"[FATAL] Post-convert bench: --vae missing: {vae_path}")
         return 1
 
-    _release_vram("pre-zi_int8_bench subprocess")
+    _release_vram("pre-zi_traj_compare subprocess")
 
     cmd = [
         sys.executable,
@@ -353,31 +355,10 @@ def run_post_convert_zi_int8_bench(
         "--comfy_path",
         comfy_path,
     ]
-    if vae_path:
-        cmd.extend(["--vae", vae_path])
-    cmd.extend(
-        [
-            "--prompt",
-            _FIXED_ZI_INT8_BENCH_PROMPT,
-            "--steps",
-            str(_FIXED_ZI_INT8_BENCH_STEPS),
-            "--seed",
-            str(_FIXED_ZI_INT8_BENCH_SEED),
-        ]
-    )
 
     print("=" * 60)
-    print("[*] Post-convert ZI INT8 bench (owner body shape)")
-    print(f"    script: {bench_script}")
-    print(f"    --fp16: {fp16_path}")
-    print(f"    --fp8:  {int8_path}")
-    print(f"    --clip_path: {clip_path}")
-    print(f"    --comfy_path: {comfy_path}")
-    if vae_path:
-        print(f"    --vae: {vae_path}")
-    print(f"    --prompt: {_FIXED_ZI_INT8_BENCH_PROMPT}")
-    print(f"    --steps: {_FIXED_ZI_INT8_BENCH_STEPS}")
-    print(f"    --seed: {_FIXED_ZI_INT8_BENCH_SEED} (fixed inside)")
+    print("[*] Post-convert ZI INT8 bench: benchmark/zi_traj_compare.py (script defaults)")
+    print("    " + " ".join(cmd))
     print("=" * 60)
     completed = subprocess.run(cmd, check=False)
     return int(completed.returncode)
@@ -712,8 +693,8 @@ if __name__ == "__main__":
         type=str,
         default=None,
         help=(
-            "Optional VAE path for post-convert bench "
-            "(forwarded as --vae when provided)"
+            "Not accepted: benchmark/zi_traj_compare.py compares latents "
+            "and takes no --vae"
         ),
     )
     parser.add_argument(
@@ -721,9 +702,8 @@ if __name__ == "__main__":
         action=argparse.BooleanOptionalAction,
         default=True,
         help=(
-            "After save, run benchmark/zi_int8_bench.py "
-            "(requires --clip_path/--comfy_path; "
-            "optional --vae; prompt/steps=12/seed=42 fixed inside). "
+            "After save, run benchmark/zi_traj_compare.py with its defaults "
+            "(requires --clip_path/--comfy_path; steps 12, the fixed 25 seeds). "
             "Pass --no-bench to skip."
         ),
     )

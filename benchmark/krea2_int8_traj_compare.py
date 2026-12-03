@@ -407,7 +407,7 @@ def parse_args():
     ap.add_argument("--clip_path", required=True, help="Qwen3-VL-4B text encoder path")
     ap.add_argument("--comfy_path", required=True, help="ComfyUI root")
     ap.add_argument("--token", default=None)
-    ap.add_argument("--prompt", default="A beautiful cyberpunk city at night, high detail.")
+    ap.add_argument("--prompt", default="masterpiece, best quality, 1girl, solo, standing, simple background")
     ap.add_argument("--negative", default="")
     ap.add_argument("--steps", type=int, default=12)
     ap.add_argument("--seeds", default=(

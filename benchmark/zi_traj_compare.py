@@ -262,7 +262,7 @@ def parse_args():
     )
     ap.add_argument(
         "--canonical-seeds", action="store_true",
-        help="Use the 20 canonical 10-digit seeds (overrides --seeds)",
+        help="Use the fixed 25-seed set (overrides --seeds)",
     )
     return ap.parse_args()
 

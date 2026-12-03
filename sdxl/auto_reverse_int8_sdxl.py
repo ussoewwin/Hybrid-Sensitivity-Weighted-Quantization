@@ -65,7 +65,7 @@ def parse_args():
     ap.add_argument("--out-dir", default=None, help="output directory (default: the checkpoint's directory)")
     ap.add_argument("--out-name", default=None,
                     help="output filename (default: <base-stem>_rev_int<K>_convrot_int8.safetensors)")
-    ap.add_argument("--steps", type=int, default=4, help="diag trajectory steps")
+    ap.add_argument("--steps", type=int, default=25, help="diag trajectory steps (default 25, the default of sdxl/diag_impact_sdxl.py)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--width", type=int, default=1024)
     ap.add_argument("--height", type=int, default=1024)

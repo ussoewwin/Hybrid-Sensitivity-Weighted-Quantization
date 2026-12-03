@@ -2,11 +2,11 @@
 
 Two fully separated branches, selected by ``model_type``:
 
-* **SD1.5** - runs ``sd1.5/quantize_sd1.5_hswq_v1.0.py`` (HSWQ V1.0: 300 MiB FP16
-  protection + ConvRot INT8 + the automatic 25-seed trajectory bench).
+* **SD1.5** - runs ``sd1.5/quantize_sd1.5_hswq_v1.1.py`` (top-K highest-impact layers
+  protected at FP16 + FULL ConvRot INT8 + the automatic 25-seed trajectory bench).
 * **SDXL**  - runs ``sdxl/gen_reverse_int8_sdxl_v1.1.py`` (reverse hybrid: the K
   lowest-impact pool layers -> ConvRot INT8, every other layer stays FP16). It consumes
-  the impact json produced by the *HSWQ SDXL Diag Impact* node (Step 1) and, optionally,
+  the impact json produced by the *HSWQ Diag Impact (ConvRot INT8)* node (Step 1) and, optionally,
   runs the deterministic 25-seed gate ``benchmark/sdxl_int8_traj_compare.py`` (Step 3).
 
 The engines run unchanged as child processes of this repository's own toolkit, so the
@@ -26,7 +26,6 @@ import torch
 
 # Locate repository root (two levels up from comfyui_nodes/)
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_QUANT_SCRIPT = os.path.join("sd1.5", "quantize_sd1.5_hswq_v1.0.py")
 _SD15_QUANT_SCRIPT = os.path.join("sd1.5", "quantize_sd1.5_hswq_v1.1.py")
 _SD15_TRAJ_GATE = os.path.join("benchmark", "sd1.5_int8_traj_compare.py")
 _SDXL_REVERSE_SCRIPT = os.path.join("sdxl", "gen_reverse_int8_sdxl_v1.1.py")
@@ -509,7 +508,7 @@ class HSWQQuantize:
                 f"or specify input_checkpoint manually. Got: {base_path!r}"
             )
 
-        # Step 1 output: the per-layer trajectory impact json (HSWQ SDXL Diag Impact node).
+        # Step 1 output: the per-layer trajectory impact json (HSWQ Diag Impact node).
         imp = (impact_json or "").strip()
         if not imp:
             stem = os.path.splitext(os.path.basename(base_path))[0]
@@ -518,7 +517,7 @@ class HSWQQuantize:
         if not imp or not os.path.isfile(imp):
             raise ValueError(
                 "impact_json: the SDXL reverse hybrid needs the impact json produced by "
-                "the HSWQ SDXL Diag Impact node (Step 1). Connect that node's impact_json "
+                "the HSWQ Diag Impact (ConvRot INT8) node (Step 1). Connect that node's impact_json "
                 f"output, or set the path manually. Got: {imp!r}"
             )
 

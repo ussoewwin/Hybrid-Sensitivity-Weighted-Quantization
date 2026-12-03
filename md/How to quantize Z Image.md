@@ -1,6 +1,6 @@
 # How to quantize Z Image (ZI)
 
-Use **native ConvRot INT8** via CLI (`Z_Image/native_convert_int8_convrot_zi.py`) or directly in ComfyUI with the dedicated custom node **`Z Image ConvRot INT8 Quantize`** (`comfyui_nodes/`).
+Use **native ConvRot INT8** via CLI (`Z_Image/native_convert_int8_convrot_zi.py`) or directly in ComfyUI with the dedicated custom node **`Native ConvRot INT8 Quantize`** (`comfyui_nodes/`).
 
 **HSWQ Z Image INT8 development and public release ended.** For Z Image 8-bit, use this native path (typically **SSIM > 0.99**). HSWQ INT8 continues for **SDXL** only. Progressive in-graph quantization support for ComfyUI nodes is being expanded sequentially.
 
@@ -33,7 +33,7 @@ acceleration** (`--attention sage2`, INT8 QK + FP8 PV, sm120 path). **SA2 is the
 attention configuration** for this path. If the report footer says `attention mode   : sdpa`,
 SA2 was **not** applied and the run is **not** a gate result.
 
-**Judgement criteria:** `final-cosine mean >= 0.95` and `0/20 bifurcated`.
+**Judgement criteria:** `final-cosine mean >= 0.95` and `0/25 bifurcated`.
 
 **Fixed conditions (always pass these explicitly):**
 
@@ -72,7 +72,6 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 ```bash
 pip install -r requirements.txt
 pip install -U comfy_kitchen
-pip install scikit-image
 ```
 
 `comfy_kitchen` provides the quantization kernels and layout operations. The validation gate runs `benchmark/zi_traj_compare.py` (see **Validation premise** above).
@@ -85,7 +84,7 @@ Replace every `<...>` placeholder with a real path on your machine (no invented 
 **gate measurement is the explicit SA2 run** below. A bench that ran with `attention mode   : sdpa`
 is not a gate result.
 
-Required: **`--model`**, **`--output`**, **`--per_channel_int8`**, **`--clip_path`**, **`--comfy_path`** only. Tokenizer uses ComfyUI-bundled `comfy/text_encoders/qwen25_tokenizer` under `--comfy_path`.
+Arguments in the command: **`--model`**, **`--output`**, **`--per_channel_int8`**, **`--clip_path`**, **`--comfy_path`** only (**`--model`** and **`--output`** are required by the converter; **`--clip_path`** and **`--comfy_path`** are required by the post-convert bench, which is on by default). Tokenizer uses ComfyUI-bundled `comfy/text_encoders/qwen25_tokenizer` under `--comfy_path`.
 
 ```bash
 python Z_Image/native_convert_int8_convrot_zi.py --model "<path-to-unet>/<zit_unet>.safetensors" --output "<path-to-unet>/<zit_unet>_convrot_int8.safetensors" --per_channel_int8 --clip_path "<path-to-qwen3-4b>" --comfy_path "<path-to-ComfyUI>"
@@ -105,9 +104,10 @@ python Z_Image/native_convert_int8_convrot_zi.py --model "<path-to-unet>/<zit_un
       --steps 12 --canonical-seeds --attention sage2
   ```
 
-  PASS = `final-cosine mean >= 0.95` with `0/20 bifurcated`; the footer must show `attention mode   : sage2`.
-- **Post-convert bench:** the converter also attempts an automatic bench after saving. Treat it as a
-  smoke test only - the SA2 command above is the gate.
+  PASS = `final-cosine mean >= 0.95` with `0/25 bifurcated`; the footer must show `attention mode   : sage2`.
+- **Post-convert bench:** the converter also runs `benchmark/zi_traj_compare.py` with its defaults
+  (sdpa attention) after saving. Treat it as a smoke test only - the SA2 command above is the gate.
+  Pass `--no-bench` to convert without it.
 - **ComfyUI:** Load the ConvRot INT8 output with the **standard ComfyUI loader**. A dedicated HSWQ loader is not required.
 
 ## Quantize a ZI model via ComfyUI (Node)
@@ -138,14 +138,15 @@ You can load this file directly into ComfyUI (or drag-and-drop the workflow imag
 
 1. **Load Model:** Connect the `MODEL` output from `UNetLoader` (or `Load Diffusion Model`) to the `model` input of the **`Native ConvRot INT8 Quantize`** node.
 2. **Connect CLIP:** Connect `CLIP` from `CLIPLoader` (e.g. `qwen3_4b_abliterated_fp16_converted.safetensors`) to the `clip` input.
-3. **Optional VAE:** Connect `VAE` from `VAELoader` to the optional `vae` input for automatic decoded SSIM measurement.
+3. **Optional VAE:** the optional `vae` input is not read; the node's benchmark compares latents only.
 4. **Configure Parameters:**
-   - **`model_type`**: Target model architecture selector (`"Z Image"`, `"Qwen Image Edit"`).
+   - **`model_type`**: Target model architecture selector (`"Z Image"`, `"Qwen Image Edit"`, `"Krea2"`, `"SDXL"`, `"SD1.5"`, `"MOSS-Image"`).
    - **`benchmark_prompt`**: Prompt text used during the automated 25-seed baseline vs quantized benchmark (multiline text, defaults to `"masterpiece, best quality, 1girl, solo, standing, simple background"`).
    - **`output_path`**: Destination `.safetensors` path. If left empty, saves to the ComfyUI output directory automatically with a timestamped filename.
    - **`group_size`**: Preferred ConvRot Hadamard group size (default `256`, must be a power of 4).
    - **`convrot`**: Enable FULL ConvRot online Hadamard rotation (default `True`).
    - **`per_channel_int8`**: Channelwise amax/scale fallback for non-ConvRot layers (default `True`).
-   - **`run_benchmark`**: Automatically run a 25-seed fidelity benchmark (latent MSE, cosine similarity, inference time, and decoded SSIM) upon save (default `True`).
+   - **`benchmark_attention`**: run the quantized branch of the node's benchmark with SageAttention2 (default `True`); the FP16 baseline always runs on ComfyUI attention.
+   - **`run_benchmark`**: Automatically run a 25-seed trajectory benchmark (per-step latent cosine, final latent MSE and cosine, inference time) upon save (default `True`). The Z Image benchmark protocol is the repository's fixed 25-seed set, 12 steps, 1024x1024, cfg 2.5, euler / simple - the same values as `benchmark/zi_traj_compare.py`.
 5. **Execute Queue:** Run the prompt queue. The node extracts diffusion weights directly from memory, performs Hadamard rotation and INT8 symmetric quantization, saves the model checkpoint with `_quantization_metadata`, and outputs the benchmark report to the console and return output.
 

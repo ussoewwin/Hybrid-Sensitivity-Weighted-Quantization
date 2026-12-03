@@ -78,7 +78,7 @@ import sys
 
 # This file lives in <repo>/comfyui_nodes/, so the repo root is two levels up.
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_IMPACT_DIR = os.path.join(_REPO_ROOT, "impact")  # Owner 2026-10-17: the impact.json location is <repo>/impact (reverted)
+_IMPACT_DIR = os.path.join(_REPO_ROOT, "impact")  # the impact.json location is <repo>/impact
 
 _DEFAULT_PROMPT = "masterpiece, best quality, 1girl, solo, standing, simple background"
 

@@ -281,7 +281,7 @@ Step 1 (trajectory impact) / Step 2 (hybrid pack with top-K protected, bias corr
 | Parameter | Default / Recommended | Description |
 |---|---|---|
 | `model_type` | `SD1.5` | Target architecture family (dropdown). |
-| `output_path` | `<ComfyUI root>/models/unet` | Output folder or explicit `.safetensors` path. If pointing to a folder, writes `<stem>_hswq_k<K>_bc_convrot_int8.safetensors`. |
+| `output_path` | *(empty)* | Output `.safetensors` path. If empty (or pointing at a folder), writes `<stem>_hswq_k<K><_bc>_convrot_int8.safetensors` into the ComfyUI output directory. |
 | `calib_file` | `128` | Calibration prompts sheet from `sample/` (`sample/calibration_prompts_128.txt` used by Step 2 bias correction). |
 | `num_calib_samples` | `32` | Calibration sample count (r32 recipe). |
 | `num_inference_steps` | `25` | Steps per calibration sample during activation collection. |
@@ -333,7 +333,7 @@ To quantify the precision lift provided by HSWQ trajectory-impact protection:
    python sd1.5/native_convert_int8_sd1.5.py `
      --input  "<base>" `
      --output "<native_pack>" `
-     --convrot --group_size 256
+     --convrot --groupsize 256
    ```
 2. **Native ComfyUI Node:**
    - Use `Native ConvRot INT8 Quantize` with `model_type = "SD1.5"`.

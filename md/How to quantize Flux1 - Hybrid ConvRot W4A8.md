@@ -48,11 +48,9 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 ```bash
 pip install -r requirements.txt
 pip install -U comfy_kitchen
-pip install scikit-image
 ```
 
 `comfy_kitchen` provides the quantization kernels and layout operations.
-`scikit-image` is required for the SSIM / MSE image-space benchmark.
 
 ## Quantize a Flux1 model (CLI)
 
@@ -74,8 +72,8 @@ python Flux1/native_convert_int8_convrot_flux.py \
   converter adapts to the largest power-of-4 divisor (>= 4). The stamp written per layer is
   `{"format":"int8_tensorwise","convrot":true,"convrot_groupsize":N}`.
 - **`--no-bench`:** pass this to convert and save only. When `--clip_path` / `--clip_l_path` /
-  `--comfy_path` (and optionally `--vae`) are given instead, the converter runs the
-  image-space benchmark automatically after saving; `--no-bench` skips it.
+  `--comfy_path` are given instead, the converter runs the trajectory benchmark
+  automatically after saving; `--no-bench` skips it.
 - The output keeps the source's keys: load it with the **standard ComfyUI loader**
   (`Load Diffusion Model` / `UNetLoader`). No dedicated loader is required, and the FLUX
   text encoders / VAE stay separate files as usual.
@@ -103,20 +101,8 @@ python benchmark/flux1_convrot_int8_traj_compare.py \
   `same-image` (final cosine >= 0.98) / `bifurcated` (a single step drops > 0.05) / `drifted`.
 - Both CLIPs are loaded on CPU, encoded, and unloaded before the DiT runs, so the whole GPU
   belongs to the diffusion model.
-
-### Image-space benchmark (MSE / SSIM)
-
-```bash
-python benchmark/flux1_convrot_int8_traj_compare.py \
-  --fp16 "<path-to-unet>/<flux1>.safetensors" \
-  --int8 "<path-to-unet>/<flux1>_native_convrot_int8.safetensors" \
-  --clip_path "<path-to-clip>/<t5xxl>.safetensors" \
-  --clip_l_path "<path-to-clip>/<clip_l>.safetensors" \
-  --comfy_path "<path-to-ComfyUI>"
-```
-
-Score files belong in `benchmark result/` in the repository (per the repository's score
-convention).
+- Score files belong in `benchmark result/` in the repository (per the repository's score
+  convention).
 
 ## ComfyUI Deployment
 
