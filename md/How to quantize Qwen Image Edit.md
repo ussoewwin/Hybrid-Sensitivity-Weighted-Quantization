@@ -87,7 +87,7 @@ The 25-seed benchmark reports per-step latent trajectory divergence between the 
 
 ```
 === BENCHMARK (25 Fixed Seeds, per-step trajectory) ===
-[1/10 | Seed ...] FP16: ...s | INT8: ...s | MSE: ... | Cosine: ... | max-drop: ... | same-image
+[1/25 | Seed ...] FP16: ...s | INT8: ...s | MSE: ... | Cosine: ... | max-drop: ... | same-image
 ...
 --- Summary (25-Seed Average) ---
 Avg Cosine: 0.9946

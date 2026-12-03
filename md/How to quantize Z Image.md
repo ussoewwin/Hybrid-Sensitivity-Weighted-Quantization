@@ -39,8 +39,6 @@ SA2 was **not** applied and the run is **not** a gate result.
 
 - **Fixed bench:** `benchmark/zi_traj_compare.py` - per-step latent trajectory cosine (FP16 vs ConvRot INT8)
 - **Fixed 25-seed set:** `--canonical-seeds` (`42,137,849,2024,7391,18429,53082,149206,382715,826401,1938502,4710928,8391642,15820493,36192847,71058294,128491703,285039184,491730285,762019483,938174026,1409285713,2683910547,3851729406,4195820371`)
-  (`42, 137, 5517, 92048, 371506, 5293047, 64820153, 731509284, 8426170395, 9517038246, 210987, 6543210,
-  98765432, 1357924680, 2468135791, 3579246812, 4680357923, 5791468034, 6802579145, 7913680256`)
 - **Fixed steps:** `--steps 12` (the script default is 12)
 - **Fixed prompt / CFG / sampler:** script defaults (`masterpiece, best quality, 1girl, solo, standing,
   simple background`, cfg `2.5`, `euler` / `simple`)

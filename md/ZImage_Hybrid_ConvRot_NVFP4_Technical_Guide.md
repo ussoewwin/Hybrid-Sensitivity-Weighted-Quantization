@@ -407,7 +407,7 @@ configuration of a number is therefore never inferred from memory.
 
 | Item | Value |
 |---|---|
-| Seeds | `42, 1337, 7, 2024, 555, 43, 1458, 9, 2026, 777, 44, 1338, 8, 2028, 888, 46, 1587, 12, 2047, 222` — pass `--canonical-seeds`, the flag that selects the 20 canonical seeds (L486-489). The plain `--seeds` default is only `42,1337,7,2024,555` (5 seeds), so a run without `--canonical-seeds` is not a gate run. |
+| Seeds | `42,137,849,2024,7391,18429,53082,149206,382715,826401,1938502,4710928,8391642,15820493,36192847,71058294,128491703,285039184,491730285,762019483,938174026,1409285713,2683910547,3851729406,4195820371` — pass `--canonical-seeds` or rely on the `--seeds` default; both select the repository's fixed 25 seeds, so every run is a gate run. |
 | Steps | 12 (the script default) |
 | Resolution | 1024 × 1024 |
 | CFG / sampler / scheduler | 2.5 / euler / simple |
