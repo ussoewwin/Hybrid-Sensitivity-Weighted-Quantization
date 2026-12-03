@@ -79,6 +79,7 @@ git clone https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization.
    - **`convrot`**: Enable FULL ConvRot online Hadamard rotation (default `True`).
    - **`per_channel_int8`**: Channelwise amax/scale fallback for non-ConvRot layers (default `True`).
    - **`run_benchmark`**: Automatically run a 25-seed trajectory-divergence benchmark (per-step latent cosine, bifurcation detection) upon save (default `True`).
+   - **Benchmark protocol:** the repository's fixed 25-seed set, 25 steps, 1024×1024, cfg 2.5, euler / simple — the defaults of `benchmark/qwen_image_edit_traj_compare.py`, which the node runs with the same values.
 4. **Execute Queue:** Run the prompt queue. The node extracts diffusion weights directly from memory, performs Hadamard rotation and INT8 symmetric quantization, saves the model checkpoint with `_quantization_metadata`, and outputs the benchmark report to the console.
 
 ### Benchmark output (node)
