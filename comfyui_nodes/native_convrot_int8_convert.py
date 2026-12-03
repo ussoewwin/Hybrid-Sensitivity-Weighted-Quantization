@@ -1139,7 +1139,7 @@ class NativeConvRotInt8Quantize:
                     "--comfy_path", "ComfyUI-master",
                     "--prompt", _bench_prompt,
                     "--steps", "25",
-                    "--width", "512", "--height", "512",
+                    "--width", "1024", "--height", "1024",
                 ]
                 print("[NATIVE-MOSS BENCH] " + " ".join(cmd), flush=True)
                 proc = subprocess.Popen(
