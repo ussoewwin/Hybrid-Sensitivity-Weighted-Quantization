@@ -68,7 +68,7 @@ step.
 | **final-cos** | — | final-step latent cosine (same seed, FP16 vs quantized) |
 | **max-step-drop** | **> 0.05** | that seed is **bifurcated** (sudden trajectory jump = different picture, not degradation) |
 | **same-image** | **≥ 0.98** | final cosine high enough to call it the same picture |
-| **PASS** | **mean ≥ 0.95 AND bifurcated = 0/25** | production gate for 25 random seeds × 25 steps |
+| **PASS** | **mean ≥ 0.95 AND bifurcated = 0/25** | production gate for 25 fixed seeds × 25 steps |
 
 - **Fixed 25-seed random set** (the script default — always use it; do not cherry-pick seeds):
   `42,137,849,2024,7391,18429,53082,149206,382715,826401,1938502,4710928,8391642,15820493,`
@@ -139,7 +139,7 @@ that already contains the repository folder name resolves to a doubled path and 
   │              --bias_correction --calib_file "<prompts>" --comfy_path "<comfy_path>"
   ▼
 <hybrid>  (K lowest-impact pool layers → ConvRot INT8, everything else stays FP16)
-  │ Step 3: benchmark/sdxl_int8_traj_compare.py --fp16 "<base>" --int8 "<hybrid>" --steps 25  (25 random seeds)
+  │ Step 3: benchmark/sdxl_int8_traj_compare.py --fp16 "<base>" --int8 "<hybrid>" --steps 25  (25 fixed seeds)
   ▼
 PASS iff final-cosine mean ≥ 0.95 and 0/25 bifurcated  →  else change <K> (Step 4)
   ▼
@@ -249,7 +249,7 @@ written since v2.3.7. Measured with the VAE still embedded: **K = 670 with bias 
 
 ---
 
-## Step 3. Trajectory validation of the hybrid (25 random seeds × 25 steps)
+## Step 3. Trajectory validation of the hybrid (25 fixed seeds × 25 steps)
 
 ```bash
 python benchmark/sdxl_int8_traj_compare.py \
