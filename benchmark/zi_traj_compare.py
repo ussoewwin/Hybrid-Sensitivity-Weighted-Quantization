@@ -240,7 +240,7 @@ def parse_args():
     ap.add_argument("--token", default=None)
     ap.add_argument("--prompt", default="masterpiece, best quality, 1girl, solo, standing, simple background")
     ap.add_argument("--negative", default="")
-    ap.add_argument("--steps", type=int, default=25)
+    ap.add_argument("--steps", type=int, default=12)
     ap.add_argument("--seeds", default="42,1337,7,2024,555",
                     help="comma-separated seeds; same seed = identical noise for both models")
     ap.add_argument("--width", type=int, default=1024)
