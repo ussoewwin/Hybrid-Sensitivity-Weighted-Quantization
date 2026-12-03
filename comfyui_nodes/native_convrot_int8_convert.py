@@ -667,10 +667,6 @@ _SDXL_TRAJ_SEEDS = (
     285039184, 491730285, 762019483, 938174026, 1409285713, 2683910547,
     3851729406, 4195820371,
 )
-# The Krea2 trajectory benchmark runs on this fixed seed set.
-_KREA2_TRAJ_SEEDS = (
-    "42,1337,2024,8888,12345,45678,98765,102030,246810,314159,555555,777777,849201,1048576,2847193,5928104,7182818,9999999,14285714,27182818,48151623,67391024,83910294,105829104,204858291"
-)
 
 
 def _arm_active_int8_conv_scope(fallback_ctx):
@@ -1207,7 +1203,7 @@ class NativeConvRotInt8Quantize:
                     "--int8", output_path,
                     "--clip_path", _krea2_clip,
                     "--comfy_path", "ComfyUI-master",
-                    "--seeds", _KREA2_TRAJ_SEEDS,
+                    "--seeds", ",".join(str(s) for s in _SDXL_TRAJ_SEEDS),
                     "--steps", "12",
                     "--prompt", _bench_prompt,
                 ]
@@ -1306,7 +1302,7 @@ class NativeConvRotInt8Quantize:
                 is_sd15 = (model_type == "SD1.5")
                 steps = 12
                 cfg = 2.5
-                num_seeds = 10
+                num_seeds = 25
                 force_full_denoise = False
                 sampler_name = "euler"
                 scheduler = "simple"
@@ -1331,9 +1327,9 @@ class NativeConvRotInt8Quantize:
                     seeds = list(_SDXL_TRAJ_SEEDS)
                 elif model_type == "Qwen Image Edit":
                     steps = 25
-                    seeds = [random.randint(1, 10000000) for _ in range(num_seeds)]
+                    seeds = list(_SDXL_TRAJ_SEEDS)
                 else:
-                    seeds = [random.randint(1, 10000000) for _ in range(num_seeds)]
+                    seeds = list(_SDXL_TRAJ_SEEDS)
 
 
                 device = mm.intermediate_device()
@@ -1432,7 +1428,7 @@ class NativeConvRotInt8Quantize:
 
                 # 4. Metrics evaluation
                 current_time = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                report.append(f"\n=== BENCHMARK ({num_seeds} Random Seeds, per-step trajectory) ===")
+                report.append(f"\n=== BENCHMARK ({num_seeds} Fixed Seeds, per-step trajectory) ===")
                 report.append(f"Run Time: {current_time}")
                 report.append(f"Model Architecture: {model_type}")
                 report.append(f"Prompt: {prompt_text}")

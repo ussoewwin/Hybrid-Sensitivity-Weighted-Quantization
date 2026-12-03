@@ -3,7 +3,7 @@
 > **Prerequisite**: Create the **ConvRot INT8** UNet first with `Z_Image/native_convert_int8_convrot_zi.py`,
 > as in [How to quantize Z Image.md](How%20to%20quantize%20Z%20Image.md).
 > This document is the next step: turn that complete INT8 UNet into a **hybrid NVFP4** UNet and
-> **validate it with the deterministic per-step trajectory comparison** (20 seeds, cosine mean ≥ 0.95).
+> **validate it with the deterministic per-step trajectory comparison** (25 seeds, cosine mean ≥ 0.95).
 
 This method is **fundamentally different** from the conventional "protect the top-important layers"
 approach (histogram MSE / cosine / SVD saliency). It is a **reverse method**: start from the complete
@@ -12,7 +12,7 @@ ConvRot INT8 model (error ≈ 0) and convert layers to NVFP4 **in ascending orde
 for this hybrid. The reverse method stays in the low-error regime where additivity holds, so
 **single-layer ranking is valid**.
 
-**Validation is done with the deterministic 20-seed latent-trajectory comparison**
+**Validation is done with the deterministic 25-seed latent-trajectory comparison**
 (per-step cosine + bifurcation detection); the production gate is **cosine mean ≥ 0.95 and
 0/20 bifurcated**, measured with **SA2 (SageAttention2) attention acceleration**
 (`--attention sage2`) in **TC (W4A4)** mode after `input_scale` calibration. That
@@ -59,9 +59,9 @@ not a gate result.
 | **final-cos** | — | final-step latent cosine (same seed, FP16 vs quantized) |
 | **max-step-drop** | **> 0.05** | that seed is **bifurcated** (sudden trajectory jump = different picture, not degradation) |
 | **same-image** | **≥ 0.98** | final cosine high enough to call it the same picture |
-| **PASS** | **mean ≥ 0.95 AND bifurcated = 0/20** | production gate for 20 seeds × 12 steps |
+| **PASS** | **mean ≥ 0.95 AND bifurcated = 0/25** | production gate for 25 seeds × 12 steps |
 
-- **Fixed 20-seed set:** `42,1337,7,2024,555,43,1458,9,2026,777,44,1338,8,2028,888,46,1587,12,2047,222`
+- **Fixed 25-seed set:** `42,137,849,2024,7391,18429,53082,149206,382715,826401,1938502,4710928,8391642,15820493,36192847,71058294,128491703,285039184,491730285,762019483,938174026,1409285713,2683910547,3851729406,4195820371`
 - **Fixed steps:** `--steps 12` (the script default is 12)
 - **Fixed prompt / CFG / sampler:** script defaults (`masterpiece, best quality, 1girl, solo, standing,
   simple background` / cfg 2.5 / euler / simple / 1024×1024) — do not change.
@@ -152,7 +152,7 @@ On Windows, set `PYTHONIOENCODING=utf-8` in the shell to avoid cp932 decode erro
   │ Step 5: Z_Image/calib_input_scale_nvfp4.py <base> <hybrid> <calib> --prompts sample/calibration_prompts_128.txt --samples 128
   ▼
 <calib>  (hybrid + *.input_scale, REQUIRED for TC/W4A4)
-  │ Step 6: benchmark/zi_convrot_nvfp4_traj_compare.py --tc --attention sage2 (20 seeds × 12 steps)
+  │ Step 6: benchmark/zi_convrot_nvfp4_traj_compare.py --tc --attention sage2 (25 seeds × 12 steps)
   ▼
 PASS iff final-cosine mean ≥ 0.95 and 0/20 bifurcated  →  else change <K> (Step 8)
   │ Step 7: same traj_compare on <native> WITHOUT --tc (auto parity) — comparison baseline
@@ -393,7 +393,7 @@ then run `python upload.py`.
 | final cosine collapses to ~0.18 | **TC forced without `input_scale`** — run calibration (Step 5) |
 | mean ≥ 0.95 but bifurcated > 0 | Reject this K; lower K by 10 (high-impact layers are breaking) |
 | `SafetensorError: I/O error: disk` | Disk full — keep ≥ 40 GB free (see Prerequisites) |
-| Numbers differ from a previous run | Confirm `--steps 12`, the exact 20-seed set, the calibrated file, `--attention sage2`, and check the `GEMM MODE:` line |
+| Numbers differ from a previous run | Confirm `--steps 12`, the exact 25-seed set, the calibrated file, `--attention sage2`, and check the `GEMM MODE:` line |
 | `attention mode   : sdpa` in the report | SA2 was not armed — pass `--attention sage2`; every gate run uses it |
 | `[SAGE2]` counter shows `errors` > 0 or fallbacks > 0 | Part of the attention calls fell back to SDPA — check the SageAttention2 build / CUDA version for this GPU |
 | Process won't die | Kill the whole process tree (`taskkill /PID <parent> /T /F` on Windows) |
@@ -407,7 +407,7 @@ then run `python upload.py`.
 | `Z_Image/gen_reverse_nvfp4.py` | Step 3 — reverse hybrid converter (K lowest-impact layers → NVFP4) |
 | `native_convert_nvfp4_zi.py` | Step 4 — native full-NVFP4 comparison model |
 | `Z_Image/calib_input_scale_nvfp4.py` | Step 5 — `input_scale = amax / 2688` calibration (enables TC/W4A4) |
-| `benchmark/zi_convrot_nvfp4_traj_compare.py` | Steps 6–7 — deterministic 20-seed per-step trajectory divergence (cosine, bifurcation, GEMM-mode counters, SA2 attention via `--attention sage2`) |
+| `benchmark/zi_convrot_nvfp4_traj_compare.py` | Steps 6–7 — deterministic 25-seed per-step trajectory divergence (cosine, bifurcation, GEMM-mode counters, SA2 attention via `--attention sage2`) |
 | `sample/calibration_prompts_128.txt` | default prompt set used by Step 5 |
 | `upload.py` | Step 9 — Hugging Face upload template |
 

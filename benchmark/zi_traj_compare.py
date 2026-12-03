@@ -241,7 +241,9 @@ def parse_args():
     ap.add_argument("--prompt", default="masterpiece, best quality, 1girl, solo, standing, simple background")
     ap.add_argument("--negative", default="")
     ap.add_argument("--steps", type=int, default=12)
-    ap.add_argument("--seeds", default="42,1337,7,2024,555",
+    ap.add_argument("--seeds", default=(
+            "42,137,849,2024,7391,18429,53082,149206,382715,826401,1938502,4710928,8391642,15820493,36192847,71058294,128491703,285039184,491730285,762019483,938174026,1409285713,2683910547,3851729406,4195820371"
+        ),
                     help="comma-separated seeds; same seed = identical noise for both models")
     ap.add_argument("--width", type=int, default=1024)
     ap.add_argument("--height", type=int, default=1024)
@@ -266,9 +268,10 @@ def parse_args():
 
 
 CANONICAL_SEEDS = [
-    42, 137, 5517, 92048, 371506, 5293047, 64820153, 731509284, 8426170395, 9517038246,
-    210987, 6543210, 98765432, 1357924680, 2468135791, 3579246812, 4680357923,
-    5791468034, 6802579145, 7913680256,
+    42, 137, 849, 2024, 7391, 18429, 53082, 149206, 382715, 826401,
+    1938502, 4710928, 8391642, 15820493, 36192847, 71058294, 128491703,
+    285039184, 491730285, 762019483, 938174026, 1409285713, 2683910547,
+    3851729406, 4195820371,
 ]
 
 _SAGE2_STATS = {"calls": 0, "sa2": 0, "fb_mask": 0, "fb_dim": 0, "err": 0,

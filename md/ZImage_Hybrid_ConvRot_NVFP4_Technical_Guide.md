@@ -58,7 +58,7 @@ every checkpoint** (native bifurcates on 4 seeds spread over 3 of the 11 checkpo
 | **native NVFP4** | Every candidate 2D Linear of the Turbo profile (`layers.*`, refiners excluded by the Kitchen blacklist: `cap_embedder`, `x_embedder`, `noise_refiner`, `context_refiner`, `t_embedder`, `final_layer`) converted to NVFP4 — the comparison baseline. It writes **no `input_scale`**, so it runs parity (W4A16) by construction, and "native" is used repo-wide in this sense. |
 | **TC (W4A4)** | Blackwell Tensor Core GEMM: 4-bit weights against 4-bit activations scaled by the calibrated `input_scale`. |
 | **parity (W4A16)** | Stock ComfyUI GEMM in the compute dtype with the online activation rotation; 4-bit weights are dequantized for the multiply. |
-| **gate** | Deterministic 20-seed latent-trajectory comparison: mean final cosine $\ge 0.95$ **and** 0/20 bifurcated, measured in the SA2 + TC production configuration. |
+| **gate** | Deterministic 25-seed latent-trajectory comparison: mean final cosine $\ge 0.95$ **and** 0/25 bifurcated, measured in the SA2 + TC production configuration. |
 
 ---
 
@@ -401,7 +401,7 @@ configuration of a number is therefore never inferred from memory.
 
 ---
 
-## 9. The deterministic 20-seed gate (`benchmark/zi_convrot_nvfp4_traj_compare.py`)
+## 9. The deterministic 25-seed gate (`benchmark/zi_convrot_nvfp4_traj_compare.py`)
 
 ### 9.1 Fixed configuration
 
@@ -579,11 +579,11 @@ $$\text{gate} = \left[\,\overline{\cos_T} \ge 0.95\,\right] \wedge \left[\,\#\{\
 | `gen_reverse_nvfp4.py <k> <out_name> <src> <impact> [--out-dir]` | reverse hybrid builder |
 | `_find_prefix` / `_strip_prefix` | checkpoint prefix detection for boundary matching and key writes |
 | `calib_input_scale_nvfp4.py <base> <hybrid> <out>` | `input_scale` writer; `--samples` (32), `--steps` (4), `--prompts` |
-| `zi_convrot_nvfp4_traj_compare.py --fp16 --hybrid --tc --attention sage2 --canonical-seeds --steps 12` | the 20-seed gate (`--canonical-seeds` selects the seed set; `--seeds` alone defaults to 5 seeds) |
+| `zi_convrot_nvfp4_traj_compare.py --fp16 --hybrid --tc --attention sage2 --canonical-seeds --steps 12` | the 25-seed gate (`--canonical-seeds` selects the seed set; `--seeds` alone defaults to the same 25 seeds) |
 | `benchmark/hswq_stack/zimage_nvfp4/nvfp4_tc_gate.py` | compute-capability gate for the TC path (`probe_nvfp4_tc_support`) |
 | `benchmark/hswq_stack/zimage_nvfp4/zi_nvfp4_forward.py` | the forward that calls `scaled_mm_nvfp4_pooled` |
 | `--tc` / `--parity`, `HSWQ_ZI_FORCE_PARITY` / `HSWQ_ZI_FORCE_TC` | GEMM mode selection |
-| `benchmark/zi_traj_compare.py` | the older 20-seed comparator referenced by the benchmark report |
+| `benchmark/zi_traj_compare.py` | the 25-seed comparator referenced by the benchmark report |
 
 ---
 

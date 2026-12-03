@@ -38,7 +38,7 @@ SA2 was **not** applied and the run is **not** a gate result.
 **Fixed conditions (always pass these explicitly):**
 
 - **Fixed bench:** `benchmark/zi_traj_compare.py` - per-step latent trajectory cosine (FP16 vs ConvRot INT8)
-- **Fixed 20-seed set:** `--canonical-seeds`
+- **Fixed 25-seed set:** `--canonical-seeds` (`42,137,849,2024,7391,18429,53082,149206,382715,826401,1938502,4710928,8391642,15820493,36192847,71058294,128491703,285039184,491730285,762019483,938174026,1409285713,2683910547,3851729406,4195820371`)
   (`42, 137, 5517, 92048, 371506, 5293047, 64820153, 731509284, 8426170395, 9517038246, 210987, 6543210,
   98765432, 1357924680, 2468135791, 3579246812, 4680357923, 5791468034, 6802579145, 7913680256`)
 - **Fixed steps:** `--steps 12` (the script default is 12)
@@ -143,11 +143,11 @@ You can load this file directly into ComfyUI (or drag-and-drop the workflow imag
 3. **Optional VAE:** Connect `VAE` from `VAELoader` to the optional `vae` input for automatic decoded SSIM measurement.
 4. **Configure Parameters:**
    - **`model_type`**: Target model architecture selector (`"Z Image"`, `"Qwen Image Edit"`).
-   - **`benchmark_prompt`**: Prompt text used during the automated 10-seed baseline vs quantized benchmark (multiline text, defaults to `"masterpiece, best quality, 1girl, solo, standing, simple background"`).
+   - **`benchmark_prompt`**: Prompt text used during the automated 25-seed baseline vs quantized benchmark (multiline text, defaults to `"masterpiece, best quality, 1girl, solo, standing, simple background"`).
    - **`output_path`**: Destination `.safetensors` path. If left empty, saves to the ComfyUI output directory automatically with a timestamped filename.
    - **`group_size`**: Preferred ConvRot Hadamard group size (default `256`, must be a power of 4).
    - **`convrot`**: Enable FULL ConvRot online Hadamard rotation (default `True`).
    - **`per_channel_int8`**: Channelwise amax/scale fallback for non-ConvRot layers (default `True`).
-   - **`run_benchmark`**: Automatically run a 10-seed fidelity benchmark (latent MSE, cosine similarity, inference time, and decoded SSIM) upon save (default `True`).
+   - **`run_benchmark`**: Automatically run a 25-seed fidelity benchmark (latent MSE, cosine similarity, inference time, and decoded SSIM) upon save (default `True`).
 5. **Execute Queue:** Run the prompt queue. The node extracts diffusion weights directly from memory, performs Hadamard rotation and INT8 symmetric quantization, saves the model checkpoint with `_quantization_metadata`, and outputs the benchmark report to the console and return output.
 

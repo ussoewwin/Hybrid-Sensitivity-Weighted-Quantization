@@ -73,31 +73,31 @@ git clone https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization.
 2. **Connect CLIP:** Connect `CLIP` from `CLIPLoader` (e.g. `qwen_2.5_vl_7b_fp8_scaled.safetensors`) to the `clip` input.
 3. **Configure Parameters:**
    - **`model_type`**: Set to **`"Qwen Image Edit"`** (this selects the Qwen Image Edit blacklist: `img_in`, `txt_in`, `time_text_embed`, `norm_out`, `proj_out`).
-   - **`benchmark_prompt`**: Prompt text used during the automated 10-seed trajectory benchmark (multiline text, defaults to `"masterpiece, best quality, 1girl, solo, standing, simple background"`).
+   - **`benchmark_prompt`**: Prompt text used during the automated 25-seed trajectory benchmark (multiline text, defaults to `"masterpiece, best quality, 1girl, solo, standing, simple background"`).
    - **`output_path`**: Destination `.safetensors` path. If left empty, saves to the ComfyUI output directory automatically with a timestamped filename.
    - **`group_size`**: Preferred ConvRot Hadamard group size (default `256`, must be a power of 4).
    - **`convrot`**: Enable FULL ConvRot online Hadamard rotation (default `True`).
    - **`per_channel_int8`**: Channelwise amax/scale fallback for non-ConvRot layers (default `True`).
-   - **`run_benchmark`**: Automatically run a 10-seed trajectory-divergence benchmark (per-step latent cosine, bifurcation detection) upon save (default `True`).
+   - **`run_benchmark`**: Automatically run a 25-seed trajectory-divergence benchmark (per-step latent cosine, bifurcation detection) upon save (default `True`).
 4. **Execute Queue:** Run the prompt queue. The node extracts diffusion weights directly from memory, performs Hadamard rotation and INT8 symmetric quantization, saves the model checkpoint with `_quantization_metadata`, and outputs the benchmark report to the console.
 
 ### Benchmark output (node)
 
-The 10-seed benchmark reports per-step latent trajectory divergence between the BF16 baseline and the ConvRot INT8 model:
+The 25-seed benchmark reports per-step latent trajectory divergence between the BF16 baseline and the ConvRot INT8 model:
 
 ```
-=== BENCHMARK (10 Random Seeds, per-step trajectory) ===
+=== BENCHMARK (25 Fixed Seeds, per-step trajectory) ===
 [1/10 | Seed ...] FP16: ...s | INT8: ...s | MSE: ... | Cosine: ... | max-drop: ... | same-image
 ...
---- Summary (10-Seed Average) ---
+--- Summary (25-Seed Average) ---
 Avg Cosine: 0.9946
 Cosine: min=... max=...
-same-image seeds : 10/10
-bifurcated seeds : 0/10
+same-image seeds : 25/25
+bifurcated seeds : 0/25
 ```
 
 - **`same-image`** = final latent cosine ≥ 0.98 (trajectory converged to the same image as BF16)
 - **`bifurcated`** = single-step cosine drop > 0.05 (trajectory jumped to a different image)
 - **`drifted`** = gradual divergence below the same-image threshold
 
-For a typical Qwen Image Edit ConvRot INT8 result, expect **same-image 10/10** and **bifurcated 0/10** (mean cosine ≈ 0.99), i.e. practically lossless.
+For a typical Qwen Image Edit ConvRot INT8 result, expect **same-image 25/25** and **bifurcated 0/25** (mean cosine ≈ 0.99), i.e. practically lossless.
