@@ -12,8 +12,11 @@ Reference (pack / blacklist / metadata):
       offline: W_rot = W @ H^T (group-wise), then NVFP4 pack
       stamp:   {"format":"nvfp4","convrot":true,"convrot_groupsize":G}
       plain when in_features not divisible by a power-of-4 group: {"format":"nvfp4"}
-  - Optional Card 1 (--bias_correction): DualMonitor act means via Comfy
-    NextDiT calib; bias += -(W_q - W) @ mu_x on NVFP4 Linear that have .bias
+  - Optional Card 1 (--bias_correction): self-contained DualMonitor calib —
+    the FP16 NextDiT runs under real Comfy CLIP contexts built from
+    --calib_file prompts (--clip_path / --comfy_path required; the CLIP is
+    unloaded after encoding). No import of any other script in this repository.
+    bias += -(W_q - W) @ mu_x on NVFP4 Linear that have .bias
   - No input_scale (Kitchen NVFP4 path)
   - Use --no-convrot for plain Kitchen NVFP4 only
 
@@ -38,10 +41,12 @@ from __future__ import annotations
 
 import argparse
 import gc
+import importlib.machinery
 import json
 import math
 import os
 import sys
+import types
 from collections import OrderedDict
 
 import torch
@@ -143,18 +148,248 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 
-def _load_hswq_v30():
-    """Load quantize_sdxl_hswq_v3.0.py as a module (filename has a digit)."""
-    path = os.path.join(_REPO_ROOT, "quantize_sdxl_hswq_v3.0.py")
-    if not os.path.isfile(path):
-        raise FileNotFoundError(f"HSWQ V3.0 script not found: {path}")
-    spec = importlib.util.spec_from_file_location("quantize_sdxl_hswq_v3_0", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load module spec for {path}")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["quantize_sdxl_hswq_v3_0"] = mod
-    spec.loader.exec_module(mod)
+# ---------------------------------------------------------------------------
+# Card 1 DualMonitor calibration - self-contained (ComfyUI runtime only; no
+# import of any other script in this repository).
+# ---------------------------------------------------------------------------
+def _ensure_comfyui_on_sys_path(comfy_path: str | None) -> str:
+    """Put the ComfyUI runtime (the directory that contains comfy/) on sys.path."""
+    if not comfy_path:
+        raise RuntimeError(
+            "--comfy_path is required for Card 1 calibration "
+            "(the ComfyUI runtime directory that contains comfy/)."
+        )
+    p = os.path.abspath(comfy_path)
+    if not os.path.isdir(p):
+        raise FileNotFoundError(f"--comfy_path not found: {comfy_path}")
+    inner = os.path.join(p, "ComfyUI")
+    for cand in (p, inner):
+        if os.path.isdir(os.path.join(cand, "comfy")) and cand not in sys.path:
+            sys.path.insert(0, cand)
+    if not any(os.path.isdir(os.path.join(c, "comfy")) for c in (p, inner)):
+        raise FileNotFoundError(f"--comfy_path does not contain comfy/: {comfy_path}")
+    return p
+
+
+def _stub_mod(name: str, is_package: bool = False):
+    # transformers uses importlib.util.find_spec(name); a ModuleType without
+    # __spec__ raises ValueError: <name>.__spec__ is None.
+    mod = types.ModuleType(name)
+    mod.__file__ = "<hswq_stub>"
+    if is_package:
+        mod.__path__ = []
+        spec = importlib.machinery.ModuleSpec(name, loader=None, is_package=True)
+        spec.submodule_search_locations = []
+    else:
+        spec = importlib.machinery.ModuleSpec(name, loader=None)
+    mod.__spec__ = spec
+    sys.modules[name] = mod
     return mod
+
+
+def _install_torchaudio_stub() -> None:
+    """comfy.sd hard-imports torchaudio through the audio VAE; the stub keeps
+    that import alive on builds without torchaudio."""
+    for key in list(sys.modules):
+        if key == "torchaudio" or key.startswith("torchaudio."):
+            del sys.modules[key]
+    ta = _stub_mod("torchaudio", is_package=True)
+    functional = _stub_mod("torchaudio.functional")
+    functional.resample = lambda waveform, orig_freq, new_freq, *a, **k: waveform
+    transforms = _stub_mod("torchaudio.transforms")
+
+    class _MelSpectrogram:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __call__(self, x):
+            return x
+
+        def to(self, *args, **kwargs):
+            return self
+
+    class _MelScale:
+        def __init__(self, *args, **kwargs):
+            pass
+
+    transforms.MelSpectrogram = _MelSpectrogram
+    transforms.MelScale = _MelScale
+    ta.functional = functional
+    ta.transforms = transforms
+    sys.modules["torchaudio"] = ta
+    sys.modules["torchaudio.functional"] = functional
+    sys.modules["torchaudio.transforms"] = transforms
+
+
+def _clear_argv_for_comfy():
+    saved = list(sys.argv)
+    sys.argv = [sys.argv[0]]
+    return saved
+
+
+def _restore_argv(saved):
+    sys.argv = saved
+
+
+def _ensure_kitchen_rms_rope() -> bool:
+    """Eager rms_rope / rms_rope1 for kitchen wheels that lack the fused ops.
+
+    ComfyUI Lumina JointAttention (qk_norm) calls comfy.quant_ops.ck.rms_rope
+    when not training; older kitchen wheels lack it. This installs eager
+    equivalents on comfy.quant_ops.ck (ComfyUI runtime only).
+    """
+    import comfy.quant_ops as quant_ops  # noqa: E402
+    from comfy.ldm.flux.math import _apply_rope, _apply_rope1  # noqa: E402
+
+    def _rms_norm_last(x, scale, eps):
+        orig_dtype = x.dtype
+        x_f = x.float()
+        var = x_f.pow(2).mean(dim=-1, keepdim=True)
+        x_f = x_f * torch.rsqrt(var + float(eps))
+        if scale is not None:
+            x_f = x_f * scale.reshape(*([1] * (x_f.ndim - 1)), -1).float()
+        return x_f.to(orig_dtype)
+
+    ck = quant_ops.ck
+    has_rms = hasattr(ck, "rms_rope") and callable(getattr(ck, "rms_rope", None))
+    has_rms1 = hasattr(ck, "rms_rope1") and callable(getattr(ck, "rms_rope1", None))
+    if has_rms and has_rms1:
+        return False
+
+    def rms_rope(q, k, freqs_cis, q_scale, k_scale=None, epsilon=1e-6):
+        if k_scale is None:
+            k_scale = q_scale
+        q = _rms_norm_last(q, q_scale, epsilon)
+        k = _rms_norm_last(k, k_scale, epsilon)
+        return _apply_rope(q, k, freqs_cis)
+
+    def rms_rope1(x, freqs_cis, scale, epsilon=1e-6):
+        x = _rms_norm_last(x, scale, epsilon)
+        return _apply_rope1(x, freqs_cis)
+
+    if not has_rms:
+        ck.rms_rope = rms_rope
+    if not has_rms1:
+        ck.rms_rope1 = rms_rope1
+    print(
+        "  [Card1] kitchen rms_rope fallback installed "
+        f"(had_rms_rope={has_rms}, had_rms_rope1={has_rms1})"
+    )
+    return True
+
+
+def _detect_zi_config(state_dict: dict) -> dict:
+    """NextDiT shapes read straight off the state_dict keys."""
+    keys = list(state_dict.keys())
+    layer_indices = set()
+    for key in keys:
+        if key.startswith("layers."):
+            parts = key.split(".")
+            if len(parts) > 1 and parts[1].isdigit():
+                layer_indices.add(int(parts[1]))
+    num_layers = max(layer_indices) + 1 if layer_indices else 30
+    if "x_embedder.weight" in state_dict:
+        hidden_size = int(state_dict["x_embedder.weight"].shape[0])
+    elif "all_x_embedder.2-1.weight" in state_dict:
+        hidden_size = int(state_dict["all_x_embedder.2-1.weight"].shape[0])
+    else:
+        hidden_size = 3072
+    refiner_indices = set()
+    for key in keys:
+        if key.startswith("context_refiner."):
+            parts = key.split(".")
+            if len(parts) > 1 and parts[1].isdigit():
+                refiner_indices.add(int(parts[1]))
+    num_context_refiner = max(refiner_indices) + 1 if refiner_indices else 2
+    w1_key = "layers.0.feed_forward.w1.weight"
+    intermediate_size = (
+        int(state_dict[w1_key].shape[0]) if w1_key in state_dict else None
+    )
+    qk_norm = any(k.endswith(".attention.q_norm.weight") for k in keys)
+    return {
+        "hidden_size": hidden_size,
+        "num_layers": num_layers,
+        "num_context_refiner": num_context_refiner,
+        "intermediate_size": intermediate_size,
+        "qk_norm": qk_norm,
+    }
+
+
+def _load_zi_nextdit_fp16(
+    input_path: str, device: str = "cuda", comfy_path: str | None = None
+):
+    """Load the FP16 NextDiT for Card 1 DualMonitor calibration.
+
+    ComfyUI runtime only; no import of any other script in this repository.
+    """
+    _ensure_comfyui_on_sys_path(comfy_path)
+    _install_torchaudio_stub()
+    from comfy.ldm.lumina.model import NextDiT  # noqa: E402
+    import comfy.ops  # noqa: E402
+
+    state_dict = load_file(input_path)
+    converted = {}
+    for k, v in state_dict.items():
+        if hasattr(v, "dtype") and v.dtype == torch.bfloat16:
+            converted[k] = v.to(torch.float16)
+        else:
+            converted[k] = v
+    for prefix in ("model.diffusion_model.", "diffusion_model.", "model."):
+        sample = f"{prefix}layers.0.attention_norm1.weight"
+        if sample in converted:
+            converted = {
+                (k[len(prefix):] if k.startswith(prefix) else k): v
+                for k, v in converted.items()
+            }
+            print(f"  [Prefix Strip] stripped prefix: '{prefix}'")
+            break
+    config = _detect_zi_config(converted)
+    print(
+        f"  [Config Detection] hidden_size={config['hidden_size']}, "
+        f"layers={config['num_layers']}"
+    )
+    kwargs = {}
+    if config.get("intermediate_size"):
+        kwargs["ffn_dim_multiplier"] = (
+            config["intermediate_size"] / config["hidden_size"]
+        )
+    if config.get("qk_norm"):
+        kwargs["qk_norm"] = True
+    model = NextDiT(
+        patch_size=2,
+        in_channels=16,
+        dim=config["hidden_size"],
+        n_layers=config["num_layers"],
+        n_refiner_layers=config["num_context_refiner"],
+        n_heads=config["hidden_size"] // 128,
+        n_kv_heads=config["hidden_size"] // 128,
+        multiple_of=256,
+        norm_eps=1e-5,
+        cap_feat_dim=2560,
+        z_image_modulation=True,
+        pad_tokens_multiple=64,
+        device="cpu",
+        dtype=torch.float16,
+        operations=comfy.ops.disable_weight_init,
+        **kwargs,
+    )
+    try:
+        missing, unexpected = model.load_state_dict(
+            converted, strict=False, assign=True
+        )
+    except TypeError:
+        missing, unexpected = model.load_state_dict(converted, strict=False)
+    if len(missing) > len(list(model.parameters())) * 0.5:
+        print(f"  Warning: many keys missing. First 5: {list(missing)[:5]}")
+    print(
+        f"  [Keys] Matched: {len(converted) - len(unexpected)}, "
+        f"Missing: {len(missing)}, Unexpected: {len(unexpected)}"
+    )
+    converted.clear()
+    del converted
+    model = model.to(device).to(torch.float16)
+    model.eval()
+    return model
 
 
 
@@ -249,70 +484,35 @@ def run_card1_calib(
     calib_file: str,
     num_samples: int = 32,
     num_inference_steps: int = 25,
-    tokenizer_path: str | None = None,
     seed: int = 42,
 ) -> dict[str, torch.Tensor]:
     """FP16 NextDiT calib with DualMonitor on Linear; returns act_mean by module name.
 
     Module name keys match ``_meta_base_key`` (e.g. ``layers.0.attention.to_q``).
-    TE path mirrors ``benchmark/zi_convrot_nvfp4_bench.py`` (Qwen3_4B + Qwen2Tokenizer).
+    Self-contained: the FP16 NextDiT runs under Comfy CLIP contexts built from
+    the --calib_file prompts. No import of any other script in this repository.
     """
-    global _dual_monitors
-    _dual_monitors = {}
-
-    from benchmark.zi_convrot_nvfp4_bench import (
-        encode_prompt,
-        load_zit_model,
-        resolve_path,
-        resolve_tokenizer_offline,
-        run_inference,
-        setup_comfy,
-    )
+    _dual_monitors.clear()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"[Card1] Loading FP16 ZI for DualMonitor from {model_path}")
-    setup_comfy(comfy_path)
 
-    # qk_norm Lumina calls ck.rms_rope; older kitchen wheels lack it
-    # (same as benchmark/zi_convrot_nvfp4_bench.py after setup_comfy).
-    from kitchen_rms_rope_fallback import ensure_kitchen_rms_rope
+    if not os.path.isfile(calib_file):
+        raise FileNotFoundError(f"calib_file not found: {calib_file}")
+    with open(calib_file, "r", encoding="utf-8") as f:
+        prompts = [ln.strip() for ln in f if ln.strip()]
+    if not prompts:
+        raise RuntimeError(f"calib_file is empty: {calib_file}")
+    prompts = prompts[: max(1, int(num_samples))]
 
-    ensure_kitchen_rms_rope()
-
-    from comfy.text_encoders import llama as llama_module
-    from transformers import Qwen2Tokenizer
-    import comfy.ops
-
-    tok_resolved = resolve_tokenizer_offline(tokenizer_path, comfy_path)
-    if tok_resolved:
-        print(f"[Card1] Tokenizer (disk): {tok_resolved}")
-        try:
-            tokenizer = Qwen2Tokenizer.from_pretrained(
-                tok_resolved, local_files_only=True
-            )
-        except Exception as e:
-            print(f"[Card1] local_files_only failed ({e}); retrying...")
-            tokenizer = Qwen2Tokenizer.from_pretrained(tok_resolved)
-    else:
-        mid = tokenizer_path if tokenizer_path else "Qwen/Qwen2.5-7B-Instruct"
-        print(f"[Card1] Tokenizer repo id: {mid}")
-        tokenizer = Qwen2Tokenizer.from_pretrained(mid, local_files_only=True)
-
-    resolved_clip = resolve_path(clip_path, is_file=True)
-    text_encoder = llama_module.Qwen3_4B(
-        config_dict={},
-        device=device,
-        dtype=torch.float16,
-        operations=comfy.ops.disable_weight_init,
-    ).to(device)
-    print(f"[Card1] Loading CLIP weights from: {resolved_clip}")
-    text_encoder.load_state_dict(load_file(resolved_clip), strict=False)
-    text_encoder.eval()
-
-    model, _n_cq, _is_za = load_zit_model(
-        model_path, device, comfy_path, is_nvfp4=False
+    context_bank = _encode_zi_calib_contexts(
+        clip_path=clip_path,
+        prompts=prompts,
+        comfy_path=comfy_path,
     )
-    model.eval()
+
+    model = _load_zi_nextdit_fp16(model_path, device=device, comfy_path=comfy_path)
+    _ensure_kitchen_rms_rope()
 
     hooks = []
     n_lin = 0
@@ -326,28 +526,37 @@ def run_card1_calib(
             n_lin += 1
     print(f"[Card1] DualMonitor hooks on {n_lin} Linear modules")
 
-    with open(calib_file, "r", encoding="utf-8") as f:
-        prompts = [ln.strip() for ln in f if ln.strip()]
-    prompts = prompts[: max(1, int(num_samples))]
     print(
         f"[Card1] Calibrating {len(prompts)} prompts, "
         f"{num_inference_steps} steps each..."
     )
-
     with torch.no_grad():
         for i, prompt in enumerate(tqdm(prompts, desc="Card1 calib")):
-            cond, mask = encode_prompt(prompt, text_encoder, tokenizer, device)
-            # ZI Turbo: same signature as benchmark/zi_convrot_nvfp4_bench.run_inference
-            # (cond-only; no CFG guidance / uncond kwargs).
-            run_inference(
-                model,
-                cond,
-                mask,
-                int(num_inference_steps),
-                int(seed) + i,
-                device,
+            context = context_bank[i].to(device=device, dtype=torch.float16)
+            gen = torch.Generator(device=device).manual_seed(int(seed) + i)
+            x = torch.randn(
+                1,
+                16,
+                128,
+                128,
+                device=device,
+                dtype=torch.float16,
+                generator=gen,
             )
-            del cond, mask
+            sigmas = torch.linspace(
+                1.0, 0.0, int(num_inference_steps) + 1, device=device
+            )
+            for step in range(int(num_inference_steps)):
+                out = model(
+                    x,
+                    sigmas[step:step + 1],
+                    context,
+                    None,
+                    attention_mask=None,
+                )
+                if isinstance(out, tuple):
+                    out = out[0]
+            del context
             if device == "cuda":
                 torch.cuda.empty_cache()
 
@@ -360,12 +569,87 @@ def run_card1_calib(
             act_mean_dict[name] = mon.channel_act_mean.detach().cpu().float()
     print(f"[Card1] Collected act_mean for {len(act_mean_dict)} layers")
 
-    del model, text_encoder, tokenizer
-    _dual_monitors = {}
+    del model, context_bank
+    _dual_monitors.clear()
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
     return act_mean_dict
+
+
+def _encode_zi_calib_contexts(
+    *,
+    clip_path: str,
+    prompts: list[str],
+    comfy_path: str | None = None,
+) -> list[torch.Tensor]:
+    """Encode the calib prompts with the Comfy CLIP loader (auto type).
+
+    Returns CPU float16 contexts [1, seq, cap_dim]. The CLIP is unloaded before
+    return so the DiT DualMonitor can own VRAM.
+    """
+    if not os.path.isfile(clip_path):
+        raise FileNotFoundError(f"--clip_path not found: {clip_path}")
+    saved_argv = _clear_argv_for_comfy()
+    try:
+        _ensure_comfyui_on_sys_path(comfy_path)
+        _install_torchaudio_stub()
+        import comfy.options  # noqa: E402
+
+        comfy.options.enable_args_parsing(False)
+        import comfy.model_management as mm  # noqa: E402
+        import comfy.sd  # noqa: E402
+
+        mm.get_torch_device()
+        print(f"  [Card 1 calib] Loading CLIP: {clip_path}")
+        clip = comfy.sd.load_clip(
+            ckpt_paths=[clip_path],
+            embedding_directory=None,
+            model_options={
+                "load_device": torch.device("cpu"),
+                "offload_device": torch.device("cpu"),
+                "initial_device": torch.device("cpu"),
+            },
+        )
+        bank: list[torch.Tensor] = []
+        for i, prompt in enumerate(prompts):
+            tokens = clip.tokenize(prompt)
+            conds = clip.encode_from_tokens_scheduled(tokens)
+            if not conds:
+                raise RuntimeError(
+                    f"CLIP encode returned empty conditioning for calib sample {i}"
+                )
+            cond_t = conds[0][0]
+            if not torch.is_tensor(cond_t):
+                raise RuntimeError(
+                    f"CLIP cond is not a tensor (sample {i}): {type(cond_t)!r}"
+                )
+            if cond_t.ndim == 2:
+                cond_t = cond_t.unsqueeze(0)
+            if cond_t.ndim != 3:
+                raise RuntimeError(
+                    "CLIP context expected 3D (B, seq, cap_dim), got shape "
+                    f"{tuple(cond_t.shape)} (sample {i})"
+                )
+            bank.append(cond_t.detach().to(dtype=torch.float16).cpu())
+            print(
+                f"  [Card 1 calib] CLIP encoded {i + 1}/{len(prompts)} "
+                f"shape={tuple(cond_t.shape)}"
+            )
+        if getattr(clip, "cond_stage_model", None) is not None:
+            clip.cond_stage_model.cpu()
+        if getattr(clip, "patcher", None) is not None:
+            mm.unload_model_and_clones(clip.patcher)
+        del clip
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        print(
+            "  [Card 1 calib] CLIP unloaded; real contexts on CPU for DiT DualMonitor"
+        )
+        return bank
+    finally:
+        _restore_argv(saved_argv)
 
 
 _DEFAULT_GROUPSIZE = 256
@@ -464,7 +748,6 @@ def convert_to_nvfp4(
     calib_file: str | None = None,
     clip_path: str | None = None,
     comfy_path: str | None = None,
-    tokenizer_path: str | None = None,
     num_calib_samples: int = 32,
     num_inference_steps: int = 25,
 ):
@@ -506,7 +789,6 @@ def convert_to_nvfp4(
             clip_path=clip_path,
             comfy_path=comfy_path,
             calib_file=calib_file,
-            tokenizer_path=tokenizer_path,
             num_samples=num_calib_samples,
             num_inference_steps=num_inference_steps,
         )
@@ -819,12 +1101,6 @@ if __name__ == "__main__":
         help="ComfyUI root for Card 1 (required with --bias_correction)",
     )
     parser.add_argument(
-        "--tokenizer_path",
-        type=str,
-        default=None,
-        help="Optional local Qwen2Tokenizer dir (offline Card 1)",
-    )
-    parser.add_argument(
         "--num_calib_samples",
         type=int,
         default=4,
@@ -854,7 +1130,6 @@ if __name__ == "__main__":
         calib_file=args.calib_file,
         clip_path=args.clip_path,
         comfy_path=args.comfy_path,
-        tokenizer_path=args.tokenizer_path,
         num_calib_samples=int(args.num_calib_samples),
         num_inference_steps=int(args.num_inference_steps),
     )

@@ -5,12 +5,13 @@ Pack:
   --per_channel_int8   per-out-channel scale (Card 3)
 
 Card 1 (--bias_correction):
-  DualMonitor hooks + StableDiffusionXLPipeline latent calib
+  self-contained DualMonitor calib: the FP16 NextDiT runs under real Comfy CLIP
+  contexts built from --calib_file prompts (--clip_path / --comfy_path required;
+  the CLIP is unloaded after encoding). No import of any other script in this
+  repository.
   mu_x = DualMonitor.channel_act_mean; bias += -(W_q - W) @ mu_x
   ALWAYS applied to every INT8 Linear/Conv that has act_mean (full Card 1).
-  No Approach A / no bias_correction_top_ratio gating (that dropped SSIM).
   Calib defaults: samples=32, steps=25.
-  No Static Profile VETO / no V4 FP16 keep.
   Format tag stays int8_tensorwise.
 
 This script is the FULL ConvRot converter (default ON):
@@ -29,12 +30,13 @@ from __future__ import annotations
 
 import argparse
 import gc
-import importlib.util
+import importlib.machinery
 import json
 import math
 import os
 import subprocess
 import sys
+import types
 
 import torch
 from safetensors.torch import load_file, save_file
@@ -124,18 +126,291 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 
-def _load_hswq_v30():
-    """Load quantize_sdxl_hswq_v3.0.py as a module (filename has a digit)."""
-    path = os.path.join(_REPO_ROOT, "quantize_sdxl_hswq_v3.0.py")
-    if not os.path.isfile(path):
-        raise FileNotFoundError(f"HSWQ V3.0 script not found: {path}")
-    spec = importlib.util.spec_from_file_location("quantize_sdxl_hswq_v3_0", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load module spec for {path}")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["quantize_sdxl_hswq_v3_0"] = mod
-    spec.loader.exec_module(mod)
+# ---------------------------------------------------------------------------
+# Card 1 DualMonitor calibration - self-contained (ComfyUI runtime only; no
+# import of any other script in this repository).
+# ---------------------------------------------------------------------------
+def _ensure_comfyui_on_sys_path(comfy_path: str | None) -> str:
+    """Put the ComfyUI runtime (the directory that contains comfy/) on sys.path."""
+    if not comfy_path:
+        raise RuntimeError(
+            "--comfy_path is required for Card 1 calibration "
+            "(the ComfyUI runtime directory that contains comfy/)."
+        )
+    p = os.path.abspath(comfy_path)
+    if not os.path.isdir(p):
+        raise FileNotFoundError(f"--comfy_path not found: {comfy_path}")
+    inner = os.path.join(p, "ComfyUI")
+    for cand in (p, inner):
+        if os.path.isdir(os.path.join(cand, "comfy")) and cand not in sys.path:
+            sys.path.insert(0, cand)
+    if not any(os.path.isdir(os.path.join(c, "comfy")) for c in (p, inner)):
+        raise FileNotFoundError(f"--comfy_path does not contain comfy/: {comfy_path}")
+    return p
+
+
+def _stub_mod(name: str, is_package: bool = False):
+    # transformers uses importlib.util.find_spec(name); a ModuleType without
+    # __spec__ raises ValueError: <name>.__spec__ is None.
+    mod = types.ModuleType(name)
+    mod.__file__ = "<hswq_stub>"
+    if is_package:
+        mod.__path__ = []
+        spec = importlib.machinery.ModuleSpec(name, loader=None, is_package=True)
+        spec.submodule_search_locations = []
+    else:
+        spec = importlib.machinery.ModuleSpec(name, loader=None)
+    mod.__spec__ = spec
+    sys.modules[name] = mod
     return mod
+
+
+def _install_torchaudio_stub() -> None:
+    """comfy.sd hard-imports torchaudio through the audio VAE; the stub keeps
+    that import alive on builds without torchaudio."""
+    for key in list(sys.modules):
+        if key == "torchaudio" or key.startswith("torchaudio."):
+            del sys.modules[key]
+    ta = _stub_mod("torchaudio", is_package=True)
+    functional = _stub_mod("torchaudio.functional")
+    functional.resample = lambda waveform, orig_freq, new_freq, *a, **k: waveform
+    transforms = _stub_mod("torchaudio.transforms")
+
+    class _MelSpectrogram:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __call__(self, x):
+            return x
+
+        def to(self, *args, **kwargs):
+            return self
+
+    class _MelScale:
+        def __init__(self, *args, **kwargs):
+            pass
+
+    transforms.MelSpectrogram = _MelSpectrogram
+    transforms.MelScale = _MelScale
+    ta.functional = functional
+    ta.transforms = transforms
+    sys.modules["torchaudio"] = ta
+    sys.modules["torchaudio.functional"] = functional
+    sys.modules["torchaudio.transforms"] = transforms
+
+
+def _clear_argv_for_comfy():
+    saved = list(sys.argv)
+    sys.argv = [sys.argv[0]]
+    return saved
+
+
+def _restore_argv(saved):
+    sys.argv = saved
+
+
+class DualMonitor:
+    """Per-layer act moments for Card 1 bias correction."""
+
+    def __init__(self):
+        self.output_sum = 0.0
+        self.output_sq_sum = 0.0
+        self.count = 0
+        self.channel_importance = None
+        self.channel_act_mean = None
+        self.channel_act_sq_mean = None
+
+    def update(self, input_tensor, output_tensor, module, weight: float = 1.0):
+        with torch.no_grad():
+            out_detached = output_tensor.detach().float()
+            out_clamped = torch.clamp(out_detached, -65504.0, 65504.0)
+            mean_val = out_clamped.mean().item()
+            sq_mean_val = (out_clamped ** 2).mean().item()
+            if math.isfinite(mean_val) and math.isfinite(sq_mean_val):
+                self.output_sum += mean_val
+                self.output_sq_sum += sq_mean_val
+            inp_detached = input_tensor.detach().float()
+            is_conv2d = isinstance(module, torch.nn.Conv2d)
+            if is_conv2d and inp_detached.dim() == 4:
+                reduce_dims = (0, 2, 3)
+            elif inp_detached.dim() >= 2:
+                reduce_dims = tuple(range(inp_detached.dim() - 1))
+            else:
+                current_imp = torch.ones(
+                    1, device=inp_detached.device, dtype=torch.float32
+                )
+                current_act = torch.zeros(
+                    1, device=inp_detached.device, dtype=torch.float32
+                )
+                current_sq = torch.ones(
+                    1, device=inp_detached.device, dtype=torch.float32
+                )
+                reduce_dims = None
+            if reduce_dims is not None:
+                current_imp = inp_detached.abs().mean(dim=reduce_dims)
+                current_act = inp_detached.mean(dim=reduce_dims)
+                current_sq = (inp_detached ** 2).mean(dim=reduce_dims)
+            w = float(weight)
+            self.output_sum *= self.count / max(self.count + w, 1e-12)
+            self.output_sq_sum *= self.count / max(self.count + w, 1e-12)
+            self.output_sum += mean_val * w
+            self.output_sq_sum += sq_mean_val * w
+            if self.channel_importance is None:
+                self.channel_importance = current_imp
+                self.channel_act_mean = current_act
+                self.channel_act_sq_mean = current_sq
+            elif current_imp.shape == self.channel_importance.shape:
+                self.channel_importance = (
+                    self.channel_importance * self.count + current_imp * w
+                ) / (self.count + w)
+                self.channel_act_mean = (
+                    self.channel_act_mean * self.count + current_act * w
+                ) / (self.count + w)
+                self.channel_act_sq_mean = (
+                    self.channel_act_sq_mean * self.count + current_sq * w
+                ) / (self.count + w)
+            self.count += w
+
+
+dual_monitors: dict[str, DualMonitor] = {}
+_dm_timestep_weight: float = 1.0
+
+
+def hook_fn(module, input, output, name):
+    if name not in dual_monitors:
+        dual_monitors[name] = DualMonitor()
+    dual_monitors[name].update(input[0], output, module, weight=_dm_timestep_weight)
+
+
+def compute_int8_bias_delta(weight_fp, weight_dq, act_mean):
+    """bias_delta ≈ (W_q - W) contracted with per-input-channel E[x]."""
+    if act_mean is None:
+        return None
+    err = weight_dq.float() - weight_fp.float()
+    mu = act_mean.float().to(device=err.device)
+    if err.ndim == 2:
+        if mu.numel() != err.shape[1]:
+            return None
+        return err @ mu
+    if err.ndim == 4:
+        if mu.numel() != err.shape[1]:
+            return None
+        return (err * mu.view(1, -1, 1, 1)).sum(dim=(1, 2, 3))
+    return None
+
+
+def _detect_zi_config(state_dict: dict) -> dict:
+    """NextDiT shapes read straight off the state_dict keys."""
+    keys = list(state_dict.keys())
+    layer_indices = set()
+    for key in keys:
+        if key.startswith("layers."):
+            parts = key.split(".")
+            if len(parts) > 1 and parts[1].isdigit():
+                layer_indices.add(int(parts[1]))
+    num_layers = max(layer_indices) + 1 if layer_indices else 30
+    if "x_embedder.weight" in state_dict:
+        hidden_size = int(state_dict["x_embedder.weight"].shape[0])
+    elif "all_x_embedder.2-1.weight" in state_dict:
+        hidden_size = int(state_dict["all_x_embedder.2-1.weight"].shape[0])
+    else:
+        hidden_size = 3072
+    refiner_indices = set()
+    for key in keys:
+        if key.startswith("context_refiner."):
+            parts = key.split(".")
+            if len(parts) > 1 and parts[1].isdigit():
+                refiner_indices.add(int(parts[1]))
+    num_context_refiner = max(refiner_indices) + 1 if refiner_indices else 2
+    w1_key = "layers.0.feed_forward.w1.weight"
+    intermediate_size = (
+        int(state_dict[w1_key].shape[0]) if w1_key in state_dict else None
+    )
+    qk_norm = any(k.endswith(".attention.q_norm.weight") for k in keys)
+    return {
+        "hidden_size": hidden_size,
+        "num_layers": num_layers,
+        "num_context_refiner": num_context_refiner,
+        "intermediate_size": intermediate_size,
+        "qk_norm": qk_norm,
+    }
+
+
+def _load_zi_nextdit(
+    input_path: str, device: str = "cuda", comfy_path: str | None = None
+):
+    """Load the FP16 NextDiT for Card 1 DualMonitor calibration.
+
+    ComfyUI runtime only; no import of any other script in this repository.
+    """
+    _ensure_comfyui_on_sys_path(comfy_path)
+    _install_torchaudio_stub()
+    from comfy.ldm.lumina.model import NextDiT  # noqa: E402
+    import comfy.ops  # noqa: E402
+
+    state_dict = load_file(input_path)
+    converted = {}
+    for k, v in state_dict.items():
+        if hasattr(v, "dtype") and v.dtype == torch.bfloat16:
+            converted[k] = v.to(torch.float16)
+        else:
+            converted[k] = v
+    for prefix in ("model.diffusion_model.", "diffusion_model.", "model."):
+        sample = f"{prefix}layers.0.attention_norm1.weight"
+        if sample in converted:
+            converted = {
+                (k[len(prefix):] if k.startswith(prefix) else k): v
+                for k, v in converted.items()
+            }
+            print(f"  [Prefix Strip] stripped prefix: '{prefix}'")
+            break
+    config = _detect_zi_config(converted)
+    print(
+        f"  [Config Detection] hidden_size={config['hidden_size']}, "
+        f"layers={config['num_layers']}"
+    )
+    kwargs = {}
+    if config.get("intermediate_size"):
+        kwargs["ffn_dim_multiplier"] = (
+            config["intermediate_size"] / config["hidden_size"]
+        )
+    if config.get("qk_norm"):
+        kwargs["qk_norm"] = True
+    model = NextDiT(
+        patch_size=2,
+        in_channels=16,
+        dim=config["hidden_size"],
+        n_layers=config["num_layers"],
+        n_refiner_layers=config["num_context_refiner"],
+        n_heads=config["hidden_size"] // 128,
+        n_kv_heads=config["hidden_size"] // 128,
+        multiple_of=256,
+        norm_eps=1e-5,
+        cap_feat_dim=2560,
+        z_image_modulation=True,
+        pad_tokens_multiple=64,
+        device="cpu",
+        dtype=torch.float16,
+        operations=comfy.ops.disable_weight_init,
+        **kwargs,
+    )
+    try:
+        missing, unexpected = model.load_state_dict(
+            converted, strict=False, assign=True
+        )
+    except TypeError:
+        missing, unexpected = model.load_state_dict(converted, strict=False)
+    if len(missing) > len(list(model.parameters())) * 0.5:
+        print(f"  Warning: many keys missing. First 5: {list(missing)[:5]}")
+    print(
+        f"  [Keys] Matched: {len(converted) - len(unexpected)}, "
+        f"Missing: {len(missing)}, Unexpected: {len(unexpected)}"
+    )
+    converted.clear()
+    del converted
+    model = model.to(device).to(torch.float16)
+    model.eval()
+    return model
 
 
 def _encode_comfy_quant(config: dict) -> torch.Tensor:
@@ -177,34 +452,28 @@ def run_card1_calib(
     *,
     input_path: str,
     calib_file: str,
+    clip_path: str,
+    comfy_path: str | None = None,
     num_calib_samples: int,
     num_inference_steps: int,
     device: str,
 ):
-    """Card 1 only: DualMonitor calib → channel_act_mean.
+    """Card 1 only: real CLIP contexts + DualMonitor → channel_act_mean.
 
-    Does NOT run Static Profile VETO, derive_hswq_strategy_int8, or V4 FP16 keep.
+    Self-contained: the FP16 NextDiT runs under Comfy CLIP contexts built from
+    the --calib_file prompts. No import of any other script in this repository.
     """
-    v30 = _load_hswq_v30()
-
-    pipeline, _state_dict, comfyui_to_diffusers_map = v30.load_unet_from_safetensors(
-        input_path, device
-    )
-    model = pipeline.unet
-
-    print("Preparing calibration (Dual Monitor hooks; Card 1 act means)...")
-    v30.dual_monitors.clear()
-    handles = []
-    for name, module in model.named_modules():
-        if isinstance(module, (torch.nn.Conv2d, torch.nn.Linear)):
-            handle = module.register_forward_hook(
-                lambda m, i, o, n=name: v30.hook_fn(m, i, o, n)
-            )
-            handles.append(handle)
+    global _dm_timestep_weight
+    if not str(device).startswith("cuda"):
+        raise RuntimeError("Card 1 calibration requires CUDA.")
+    if not os.path.isfile(calib_file):
+        raise FileNotFoundError(f"calib_file not found: {calib_file}")
 
     print("Preparing calibration data...")
     with open(calib_file, "r", encoding="utf-8") as f:
         prompts = [line.strip() for line in f.readlines() if line.strip()]
+    if not prompts:
+        raise RuntimeError(f"calib_file is empty: {calib_file}")
     if len(prompts) < num_calib_samples:
         prompts = (prompts * (num_calib_samples // len(prompts) + 1))[
             :num_calib_samples
@@ -212,27 +481,63 @@ def run_card1_calib(
     else:
         prompts = prompts[:num_calib_samples]
 
+    context_bank = _encode_zi_calib_contexts(
+        clip_path=clip_path,
+        prompts=prompts,
+        comfy_path=comfy_path,
+    )
+    if len(context_bank) != len(prompts):
+        raise RuntimeError(
+            f"CLIP context bank size {len(context_bank)} != "
+            f"calib prompts {len(prompts)}"
+        )
+
+    model = _load_zi_nextdit(input_path, device=device, comfy_path=comfy_path)
+
+    print("Preparing calibration (DualMonitor hooks; Card 1 act means)...")
+    dual_monitors.clear()
+    handles = []
+    for name, module in model.named_modules():
+        if isinstance(module, (torch.nn.Conv2d, torch.nn.Linear)):
+            handles.append(
+                module.register_forward_hook(
+                    lambda m, i, o, n=name: hook_fn(m, i, o, n)
+                )
+            )
+
     print(
         f"Running calibration ({num_calib_samples} samples, "
         f"{num_inference_steps} steps)..."
     )
     if num_calib_samples != 32 or num_inference_steps != 25:
         print(
-            "  [WARN] How-to / r32 recipe is num_calib_samples=32, "
+            "  [WARN] The r32 recipe is num_calib_samples=32, "
             "num_inference_steps=25. current args differ."
         )
-    pipeline.set_progress_bar_config(disable=False)
-    generator = torch.Generator(device=device).manual_seed(42)
-
     for i, prompt in enumerate(prompts):
-        print(f"\nSample {i+1}/{num_calib_samples}: {prompt[:50]}...")
+        seed = 42 + i
+        print(f"\nSample {i + 1}/{num_calib_samples}: {prompt[:50]}...")
+        context = context_bank[i].to(device=device, dtype=torch.float16)
+        gen = torch.Generator(device=device).manual_seed(seed)
+        x = torch.randn(
+            1, 16, 128, 128, device=device, dtype=torch.float16, generator=gen
+        )
+        sigmas = torch.linspace(1.0, 0.0, int(num_inference_steps) + 1, device=device)
         with torch.no_grad():
-            pipeline(
-                prompt=prompt,
-                num_inference_steps=num_inference_steps,
-                output_type="latent",
-                generator=generator,
-            )
+            for step in tqdm(
+                range(int(num_inference_steps)),
+                total=int(num_inference_steps),
+            ):
+                _dm_timestep_weight = float(1.0 - sigmas[step].item())
+                out = model(
+                    x,
+                    sigmas[step:step + 1],
+                    context,
+                    None,
+                    attention_mask=None,
+                )
+                if isinstance(out, tuple):
+                    out = out[0]
         if (i + 1) % 10 == 0:
             gc.collect()
             torch.cuda.empty_cache()
@@ -240,7 +545,7 @@ def run_card1_calib(
         h.remove()
 
     act_mean_dict = {}
-    for name, mon in v30.dual_monitors.items():
+    for name, mon in dual_monitors.items():
         if mon.channel_act_mean is not None:
             act_mean_dict[name] = mon.channel_act_mean.detach().float().cpu()
     print(
@@ -248,17 +553,89 @@ def run_card1_calib(
         f"(full Card 1; no VETO; no Approach A)"
     )
 
-    del pipeline
     del model
+    del context_bank
+    dual_monitors.clear()
     gc.collect()
     if device == "cuda":
         torch.cuda.empty_cache()
 
-    return {
-        "act_mean_dict": act_mean_dict,
-        "comfyui_to_diffusers_map": comfyui_to_diffusers_map,
-        "v30": v30,
-    }
+    return {"act_mean_dict": act_mean_dict}
+
+
+def _encode_zi_calib_contexts(
+    *,
+    clip_path: str,
+    prompts: list[str],
+    comfy_path: str | None = None,
+) -> list[torch.Tensor]:
+    """Encode the calib prompts with the Comfy CLIP loader (auto type).
+
+    Returns CPU float16 contexts [1, seq, cap_dim]. The CLIP is unloaded before
+    return so the DiT DualMonitor can own VRAM.
+    """
+    if not os.path.isfile(clip_path):
+        raise FileNotFoundError(f"--clip_path not found: {clip_path}")
+    saved_argv = _clear_argv_for_comfy()
+    try:
+        _ensure_comfyui_on_sys_path(comfy_path)
+        _install_torchaudio_stub()
+        import comfy.options  # noqa: E402
+
+        comfy.options.enable_args_parsing(False)
+        import comfy.model_management as mm  # noqa: E402
+        import comfy.sd  # noqa: E402
+
+        mm.get_torch_device()
+        print(f"  [Card 1 calib] Loading CLIP: {clip_path}")
+        clip = comfy.sd.load_clip(
+            ckpt_paths=[clip_path],
+            embedding_directory=None,
+            model_options={
+                "load_device": torch.device("cpu"),
+                "offload_device": torch.device("cpu"),
+                "initial_device": torch.device("cpu"),
+            },
+        )
+        bank: list[torch.Tensor] = []
+        for i, prompt in enumerate(prompts):
+            tokens = clip.tokenize(prompt)
+            conds = clip.encode_from_tokens_scheduled(tokens)
+            if not conds:
+                raise RuntimeError(
+                    f"CLIP encode returned empty conditioning for calib sample {i}"
+                )
+            cond_t = conds[0][0]
+            if not torch.is_tensor(cond_t):
+                raise RuntimeError(
+                    f"CLIP cond is not a tensor (sample {i}): {type(cond_t)!r}"
+                )
+            if cond_t.ndim == 2:
+                cond_t = cond_t.unsqueeze(0)
+            if cond_t.ndim != 3:
+                raise RuntimeError(
+                    "CLIP context expected 3D (B, seq, cap_dim), got shape "
+                    f"{tuple(cond_t.shape)} (sample {i})"
+                )
+            bank.append(cond_t.detach().to(dtype=torch.float16).cpu())
+            print(
+                f"  [Card 1 calib] CLIP encoded {i + 1}/{len(prompts)} "
+                f"shape={tuple(cond_t.shape)}"
+            )
+        if getattr(clip, "cond_stage_model", None) is not None:
+            clip.cond_stage_model.cpu()
+        if getattr(clip, "patcher", None) is not None:
+            mm.unload_model_and_clones(clip.patcher)
+        del clip
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        print(
+            "  [Card 1 calib] CLIP unloaded; real contexts on CPU for DiT DualMonitor"
+        )
+        return bank
+    finally:
+        _restore_argv(saved_argv)
 
 
 def _release_vram(label: str = "post-convert") -> None:
@@ -374,11 +751,11 @@ def convert_to_int8(
     num_inference_steps: int = 25,
     enable_convrot: bool = True,
     group_size: int = _DEFAULT_GROUPSIZE,
+    clip_path: str | None = None,
+    comfy_path: str | None = None,
 ):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     act_mean_dict = {}
-    comfyui_to_diffusers_map = {}
-    compute_int8_bias_delta = None
     h_matrix = None
     convrot_linear = 0
     convrot_conv2d = 0
@@ -396,10 +773,11 @@ def convert_to_int8(
 
     if bias_correction:
         if not calib_file:
-            raise ValueError(
-                "--bias_correction requires --calib_file "
-                "(same as quantize_sdxl_hswq_v3.0.py)"
-            )
+            raise ValueError("--bias_correction requires --calib_file")
+        if not clip_path:
+            raise ValueError("--bias_correction requires --clip_path")
+        if not comfy_path:
+            raise ValueError("--bias_correction requires --comfy_path")
         if not os.path.isfile(calib_file):
             raise FileNotFoundError(f"calib_file not found: {calib_file}")
         print(
@@ -412,31 +790,16 @@ def convert_to_int8(
         calib = run_card1_calib(
             input_path=input_path,
             calib_file=calib_file,
+            clip_path=clip_path,
+            comfy_path=comfy_path,
             num_calib_samples=int(num_calib_samples),
             num_inference_steps=int(num_inference_steps),
             device=device,
         )
         act_mean_dict = calib["act_mean_dict"]
-        comfyui_to_diffusers_map = calib["comfyui_to_diffusers_map"]
-        compute_int8_bias_delta = calib["v30"].compute_int8_bias_delta
         print(
             f"  [Bias Correction] Captured act means for {len(act_mean_dict)} layers"
         )
-    else:
-        def compute_int8_bias_delta(weight_fp, weight_dq, act_mean):
-            if act_mean is None:
-                return None
-            err = weight_dq.float() - weight_fp.float()
-            mu = act_mean.float().to(device=err.device)
-            if err.ndim == 2:
-                if mu.numel() != err.shape[1]:
-                    return None
-                return err @ mu
-            if err.ndim == 4:
-                if mu.numel() != err.shape[1]:
-                    return None
-                return (err * mu.view(1, -1, 1, 1)).sum(dim=(1, 2, 3))
-            return None
 
     print(f"Loading model: {input_path}")
     state_dict = load_file(input_path)
@@ -525,15 +888,16 @@ def convert_to_int8(
             converted_count += 1
 
             if bias_correction:
-                diffusers_key = comfyui_to_diffusers_map.get(key)
-                module_name = None
-                if diffusers_key and diffusers_key.endswith(".weight"):
-                    module_name = diffusers_key[:-7]
-                act_mean = (
-                    act_mean_dict.get(module_name)
-                    if module_name is not None
-                    else None
-                )
+                inner_key = key
+                for _prefix in (
+                    "model.diffusion_model.",
+                    "diffusion_model.",
+                    "model.",
+                ):
+                    if key.startswith(_prefix):
+                        inner_key = key[len(_prefix):]
+                        break
+                act_mean = act_mean_dict.get(inner_key[:-len(".weight")])
                 if act_mean is None:
                     bias_corr_skipped_no_act += 1
                 else:
@@ -676,8 +1040,8 @@ if __name__ == "__main__":
         type=str,
         default=None,
         help=(
-            "Qwen3-4B text encoder path (required when --bench; "
-            "no auto-discovery)"
+            "Qwen3-4B text encoder path (required when --bench or "
+            "--bias_correction; no auto-discovery)"
         ),
     )
     parser.add_argument(
@@ -685,7 +1049,8 @@ if __name__ == "__main__":
         type=str,
         default=None,
         help=(
-            "ComfyUI root path (required when --bench; no auto-discovery)"
+            "ComfyUI root path (required when --bench or --bias_correction; "
+            "no auto-discovery)"
         ),
     )
     parser.add_argument(
@@ -712,9 +1077,19 @@ if __name__ == "__main__":
     if not os.path.exists(args.model):
         print(f"Error: Model not found at {args.model}")
         sys.exit(1)
-    if args.bias_correction and not args.calib_file:
-        print("Error: --bias_correction requires --calib_file")
-        sys.exit(1)
+    if args.bias_correction:
+        if not args.calib_file:
+            print("Error: --bias_correction requires --calib_file")
+            sys.exit(1)
+        if not args.clip_path:
+            print("Error: --bias_correction requires --clip_path")
+            sys.exit(1)
+        if not args.comfy_path:
+            print("Error: --bias_correction requires --comfy_path")
+            sys.exit(1)
+        if not os.path.isfile(args.calib_file):
+            print(f"Error: --calib_file not found: {args.calib_file}")
+            sys.exit(1)
     if args.groupsize < 4 or (args.groupsize & (args.groupsize - 1)) != 0:
         print(f"Error: --groupsize must be a power of 4 (>=4), got {args.groupsize}")
         sys.exit(1)
@@ -755,6 +1130,8 @@ if __name__ == "__main__":
         num_inference_steps=args.num_inference_steps,
         enable_convrot=bool(args.convrot),
         group_size=int(args.groupsize),
+        clip_path=args.clip_path,
+        comfy_path=args.comfy_path,
     )
 
     if args.bench:
