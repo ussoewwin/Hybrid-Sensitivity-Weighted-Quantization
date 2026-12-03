@@ -1329,6 +1329,9 @@ class NativeConvRotInt8Quantize:
                     latent_channels = 4
                     width, height = 512, 512
                     seeds = list(_SDXL_TRAJ_SEEDS)
+                elif model_type == "Qwen Image Edit":
+                    steps = 25
+                    seeds = [random.randint(1, 10000000) for _ in range(num_seeds)]
                 else:
                     seeds = [random.randint(1, 10000000) for _ in range(num_seeds)]
 
