@@ -391,7 +391,7 @@ def parse_args():
                     help="output impact json; default <repo>/impact/impact_<base-stem>.json "
                          "(a bare filename is placed in <repo>/impact/)")
     ap.add_argument("--comfy_path", required=True, help="ComfyUI-master root")
-    ap.add_argument("--steps", type=int, default=4, help="trajectory denoising steps (default 4)")
+    ap.add_argument("--steps", type=int, default=25, help="trajectory denoising steps (default 25)")
     ap.add_argument("--seed", default="42", help="comma-separated trajectory seeds (default 42); the stored impact is the mean across the seeds")
     ap.add_argument("--width", type=int, default=1024)
     ap.add_argument("--height", type=int, default=1024)

@@ -183,7 +183,7 @@ def run():
   later, in calibration (§7) and in the gate (§9).
 - **Default resolution** `1×16×128×128` latent (the Z-Image latent shape), so no VAE and no
   image-space metric is involved anywhere in the pipeline.
-- **Defaults:** `--steps 4`, `--seed 42` (`parse_args`, L453-464).
+- **Defaults:** `--steps 12`, `--seed 42` (`parse_args`, L453-464).
 
 The metric is the **terminal** state only:
 
@@ -573,7 +573,7 @@ $$\text{gate} = \left[\,\overline{\cos_T} \ge 0.95\,\right] \wedge \left[\,\#\{\
 | Function / argument | Role |
 |---|---|
 | `diag_impact.py <base> <artifact> <out>` | base = FP16 DiT, artifact = complete ConvRot INT8 pack (candidate list), out = impact JSON |
-| `--steps` / `--seed` (diag) | trajectory length (default 4) and the single measurement seed (default 42) |
+| `--steps` / `--seed` (diag) | trajectory length (default 12) and the single measurement seed (default 42) |
 | `nvfp4_quant_error(w)` | true NVFP4 round-trip through `TensorCoreNVFP4Layout` |
 | `rel_mse(a, b)` | terminal relative MSE |
 | `gen_reverse_nvfp4.py <k> <out_name> <src> <impact> [--out-dir]` | reverse hybrid builder |

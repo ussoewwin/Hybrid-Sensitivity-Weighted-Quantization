@@ -150,7 +150,7 @@ Key differences from the original `run4`:
 | Property | Old (`run4`) | Z_Image `run` | Krea2 `run` |
 |----------|-------------|---------------|-------------|
 | σ schedule | Fixed `[1.0, 0.75, 0.5, 0.25, 0.0]` | `linspace(1.0, 0.0, steps+1)` | same |
-| Steps | Hard-coded 4 | CLI `--steps` (default 4) | CLI `--steps` (default 4) |
+| Steps | Hard-coded 4 | CLI `--steps` (default 12) | CLI `--steps` (default 4) |
 | Latent shape | unspecified | `(1, 16, 128, 128)` fp16 | `(1, channels, lat, lat)` bf16 |
 | Context | unspecified | `(1, 256, 2560)` fp16 (fixed) | `(1, seq, txtlayers*txtdim)` bf16 |
 | Seed override | none | none | `run_seed` parameter (for multi-seed amax) |

@@ -458,8 +458,8 @@ def parse_args():
     ap.add_argument("out", help="output impact json path")
     ap.add_argument("--comfy-path", default="ComfyUI-master", help="ComfyUI root path")
     ap.add_argument("--repo-root", default=None, help="repo root containing benchmark/ (for the bench module); default = parent of this script dir")
-    ap.add_argument("--steps", type=int, default=4,
-                    help="trajectory denoising steps (default 4)")
+    ap.add_argument("--steps", type=int, default=12,
+                    help="trajectory denoising steps (default 12)")
     ap.add_argument("--seed", default="42",
                     help="comma-separated trajectory seeds (default 42); the stored impact is the mean across the seeds")
     return ap.parse_args()
