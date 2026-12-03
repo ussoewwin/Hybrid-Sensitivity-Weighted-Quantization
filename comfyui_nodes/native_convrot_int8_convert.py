@@ -1138,6 +1138,7 @@ class NativeConvRotInt8Quantize:
                     "--clip_path", _moss_clip,
                     "--comfy_path", "ComfyUI-master",
                     "--prompt", _bench_prompt,
+                    "--steps", "25",
                 ]
                 print("[NATIVE-MOSS BENCH] " + " ".join(cmd), flush=True)
                 proc = subprocess.Popen(
