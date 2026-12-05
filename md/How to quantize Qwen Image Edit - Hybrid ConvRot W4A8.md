@@ -8,11 +8,9 @@
 > comparison.
 >
 > **Hardware**: a CUDA GPU with **48 GB or more VRAM** is recommended. The reference DiT is
-> 38.05 GiB in bfloat16, so smaller cards work only through ComfyUI offload and every
-> calibration forward is much slower (measured peak with offload: 13.53 GiB for one 1024x1024
-> trajectory). Disk: keep room for the fp16 source, the INT8 pack and the hybrid pack together
-> (38.05 GiB + 20.46 GB for the INT8 pack, and about the same as the INT8 pack for the hybrid
-> on the reference checkpoint).
+> 38.05 GiB in bfloat16. Disk: keep room for the fp16 source, the INT8 pack and the hybrid pack
+> together (38.05 GiB + 20.46 GB for the INT8 pack, and about the same as the INT8 pack for the
+> hybrid on the reference checkpoint).
 
 The reverse method starts from the complete ConvRot INT8 model (error already near zero) and
 moves the **lowest-impact layers first** into ConvRot W4A8. Conventional "protect the important
