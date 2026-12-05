@@ -1,6 +1,6 @@
 # How to quantize Qwen Image Edit
 
-Use **native ConvRot INT8** via CLI (`Qwen Image/native_convert_int8_convrot_qwen.py`) or directly in ComfyUI with the custom node **`Native ConvRot INT8 Quantize`** (`comfyui_nodes/`, `model_type = "Qwen Image Edit"`).
+Use **native ConvRot INT8** via CLI (`Qwen_Image/native_convert_int8_convrot_qwen.py`) or directly in ComfyUI with the custom node **`Native ConvRot INT8 Quantize`** (`comfyui_nodes/`, `model_type = "Qwen Image Edit"`).
 
 The post-convert fidelity benchmark is **latent-space trajectory divergence** (per-step cosine + bifurcation detection), which is a stronger measure than decoded SSIM for quantization accuracy.
 
@@ -38,7 +38,7 @@ Replace every `<...>` placeholder with a real path on your machine. `--model` an
 Arguments in the command: **`--model`**, **`--output`**, **`--per_channel_int8`**, **`--clip_path`**, **`--comfy_path`** only (**`--model`** and **`--output`** are required by the converter; **`--clip_path`** and **`--comfy_path`** are required by the post-convert bench, which is on by default). Tokenizer uses ComfyUI-bundled `comfy/text_encoders/qwen25_tokenizer` under `--comfy_path`.
 
 ```bash
-python "Qwen Image/native_convert_int8_convrot_qwen.py" --model "<path-to-unet>/<qwen_image_edit>.safetensors" --output "<path-to-unet>/<qwen_image_edit>_convrot_int8.safetensors" --per_channel_int8 --clip_path "<path-to-qwen2.5-vl-7b>" --comfy_path "<path-to-ComfyUI>"
+python "Qwen_Image/native_convert_int8_convrot_qwen.py" --model "<path-to-unet>/<qwen_image_edit>.safetensors" --output "<path-to-unet>/<qwen_image_edit>_convrot_int8.safetensors" --per_channel_int8 --clip_path "<path-to-qwen2.5-vl-7b>" --comfy_path "<path-to-ComfyUI>"
 ```
 
 **Notes:**

@@ -1,7 +1,7 @@
 # How to quantize Qwen Image Edit - Hybrid ConvRot W4A8 (Reverse Method)
 
 > **Prerequisite**: the complete **ConvRot INT8** DiT built with
-> `Qwen Image/native_convert_int8_convrot_qwen.py`, as in
+> `Qwen_Image/native_convert_int8_convrot_qwen.py`, as in
 > [How to quantize Qwen Image Edit.md](How%20to%20quantize%20Qwen%20Image%20Edit.md).
 > This document is the next stage: turn that INT8 pack into a **hybrid ConvRot W4A8** pack
 > with the reverse method and validate it with the deterministic 25-seed latent-trajectory
@@ -63,7 +63,7 @@ loads without a dedicated loader. Verified on a one-layer conversion: the conver
 ## Step 1 - Per-layer impact ranking
 
 ```bash
-python "Qwen Image/diag_impact.py" \
+python "Qwen_Image/diag_impact.py" \
   "<path-to-unet>/<qwen_image_edit>.safetensors" \
   "impact/impact_<stem>.json" \
   --clip_path "<path-to-clip>/<qwen2.5-vl-7b>.safetensors" \
@@ -93,7 +93,7 @@ and the decision comes from the Step 3 gate. Search sequentially, one process at
 until the gate fails, then keep the largest K that still passes.
 
 ```bash
-python "Qwen Image/gen_reverse_w4a8.py" <K> \
+python "Qwen_Image/gen_reverse_w4a8.py" <K> \
   "<qwen_image_edit>_hybrid_w<K>_convrot_w4a8.safetensors" \
   "<path-to-unet>/<qwen_image_edit>_native_convrot_int8.safetensors" \
   "impact/impact_<stem>.json" \
@@ -130,7 +130,7 @@ builds the calib contexts, and a DualMonitor records the per-layer `E[x]` over
 `--calib_file`, `--clip_path` and `--comfy_path` are all required.
 
 ```bash
-python "Qwen Image/gen_reverse_w4a8.py" <K> \
+python "Qwen_Image/gen_reverse_w4a8.py" <K> \
   "<qwen_image_edit>_hybrid_w<K>_convrot_w4a8_bc.safetensors" \
   "<path-to-unet>/<qwen_image_edit>_native_convrot_int8.safetensors" \
   "impact/impact_<stem>.json" \
