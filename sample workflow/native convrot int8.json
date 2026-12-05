@@ -19,7 +19,7 @@
         "pinned": true
       },
       "order": 0,
-      "mode": 4,
+      "mode": 0,
       "inputs": [],
       "outputs": [
         {
@@ -41,11 +41,11 @@
         }
       },
       "widgets_values": [
-        "waiIllustriousSDXL_v170.safetensors",
+        "Moody-Moss-Mix-V4.1_00001__clean.safetensors",
         "default"
       ],
       "widgets_values_named": {
-        "unet_name": "waiIllustriousSDXL_v170.safetensors",
+        "unet_name": "Moody-Moss-Mix-V4.1_00001__clean.safetensors",
         "weight_dtype": "default"
       }
     },
@@ -64,7 +64,7 @@
         "pinned": true
       },
       "order": 1,
-      "mode": 4,
+      "mode": 0,
       "inputs": [],
       "outputs": [
         {
@@ -86,13 +86,13 @@
         }
       },
       "widgets_values": [
-        "Qwen2.5-VL-7B-Instruct-abliterated_converted_convrot_int8.safetensors",
-        "qwen_image",
+        "Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP_hswq_convrot_int8.safetensors",
+        "moss_image",
         "cpu"
       ],
       "widgets_values_named": {
-        "clip_name": "Qwen2.5-VL-7B-Instruct-abliterated_converted_convrot_int8.safetensors",
-        "type": "qwen_image",
+        "clip_name": "Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP_hswq_convrot_int8.safetensors",
+        "type": "moss_image",
         "device": "cpu"
       }
     },
@@ -111,7 +111,7 @@
         "pinned": true
       },
       "order": 19,
-      "mode": 4,
+      "mode": 0,
       "inputs": [
         {
           "name": "text",
@@ -136,6 +136,12 @@
           "input_ue_unconnectable": {},
           "version": "7.8"
         }
+      },
+      "widgets_values": [
+        "Saved: D:\\USERFILES\\ComfyUI\\ComfyUI\\models\\unet\\Moody-Moss-Mix-V4.1_00001__clean_native_convrot_int8_1796268735.safetensors\nlayers=185 convrot=185 plain_int8=0\nUNet: convrot=True group_size=256 linear=185 conv2d=0 plain=0 kept=193\n=== BENCHMARK: MOSS-Image subprocess trajectory bench complete ===\n 48%|████▊     | 12/25 [00:06<00:06,  1.91it/s]\n 52%|█████▏    | 13/25 [00:06<00:06,  1.91it/s]\n 56%|█████▌    | 14/25 [00:07<00:05,  1.91it/s]\n 60%|██████    | 15/25 [00:07<00:05,  1.91it/s]\n 64%|██████▍   | 16/25 [00:08<00:04,  1.91it/s]\n 68%|██████▊   | 17/25 [00:08<00:04,  1.91it/s]\n 72%|███████▏  | 18/25 [00:09<00:03,  1.91it/s]\n 76%|███████▌  | 19/25 [00:09<00:03,  1.91it/s]\n 80%|████████  | 20/25 [00:10<00:02,  1.91it/s]\n 84%|████████▍ | 21/25 [00:10<00:02,  1.91it/s]\n 88%|████████▊ | 22/25 [00:11<00:01,  1.91it/s]\n 92%|█████████▏| 23/25 [00:12<00:01,  1.91it/s]\n 96%|█████████▌| 24/25 [00:12<00:00,  1.91it/s]\n100%|██████████| 25/25 [00:13<00:00,  1.91it/s]\n100%|██████████| 25/25 [00:13<00:00,  1.91it/s]\n\n========================================================================\nDeterministic per-step latent trajectory divergence (FP16 vs ConvRot INT8)\n========================================================================\n[seed 42] final-cos=0.99128  max_step_drop=0.0021  -> same-image\n[seed 137] final-cos=0.99315  max_step_drop=0.0017  -> same-image\n[seed 849] final-cos=0.97476  max_step_drop=0.0058  -> drifted (different image)\n[seed 2024] final-cos=0.99152  max_step_drop=0.0022  -> same-image\n[seed 7391] final-cos=0.96477  max_step_drop=0.0085  -> drifted (different image)\n[seed 18429] final-cos=0.97239  max_step_drop=0.0066  -> drifted (different image)\n[seed 53082] final-cos=0.99742  max_step_drop=0.0008  -> same-image\n[seed 149206] final-cos=0.98718  max_step_drop=0.0034  -> same-image\n[seed 382715] final-cos=0.99862  max_step_drop=0.0004  -> same-image\n[seed 826401] final-cos=0.99711  max_step_drop=0.0008  -> same-image\n[seed 1938502] final-cos=0.98807  max_step_drop=0.0027  -> same-image\n[seed 4710928] final-cos=0.97870  max_step_drop=0.0054  -> drifted (different image)\n[seed 8391642] final-cos=0.99545  max_step_drop=0.0013  -> same-image\n[seed 15820493] final-cos=0.99689  max_step_drop=0.0008  -> same-image\n[seed 36192847] final-cos=0.96543  max_step_drop=0.0076  -> drifted (different image)\n[seed 71058294] final-cos=0.88221  max_step_drop=0.0255  -> drifted (different image)\n[seed 128491703] final-cos=0.89268  max_step_drop=0.0233  -> drifted (different image)\n[seed 285039184] final-cos=0.98206  max_step_drop=0.0044  -> same-image\n[seed 491730285] final-cos=0.96336  max_step_drop=0.0080  -> drifted (different image)\n[seed 762019483] final-cos=0.99155  max_step_drop=0.0022  -> same-image\n[seed 938174026] final-cos=0.99401  max_step_drop=0.0017  -> same-image\n[seed 1409285713] final-cos=0.94966  max_step_drop=0.0113  -> drifted (different image)\n[seed 2683910547] final-cos=0.99693  max_step_drop=0.0011  -> same-image\n[seed 3851729406] final-cos=0.98731  max_step_drop=0.0031  -> same-image\n[seed 4195820371] final-cos=0.99805  max_step_drop=0.0006  -> same-image\n\n--- Multi-seed summary ---\n    seed  final-cos    final-mse  max-drop                verdict\n      42    0.99128    1.744e-02    0.0021             same-image\n     137    0.99315    1.373e-02    0.0017             same-image\n     849    0.97476    5.044e-02    0.0058 drifted (different image)\n    2024    0.99152    1.698e-02    0.0022             same-image\n    7391    0.96477    7.028e-02    0.0085 drifted (different image)\n   18429    0.97239    5.516e-02    0.0066 drifted (different image)\n   53082    0.99742    5.172e-03    0.0008             same-image\n  149206    0.98718    2.563e-02    0.0034             same-image\n  382715    0.99862    2.780e-03    0.0004             same-image\n  826401    0.99711    5.806e-03    0.0008             same-image\n 1938502    0.98807    2.389e-02    0.0027             same-image\n 4710928    0.97870    4.267e-02    0.0054 drifted (different image)\n 8391642    0.99545    9.100e-03    0.0013             same-image\n15820493    0.99689    6.221e-03    0.0008             same-image\n36192847    0.96543    6.893e-02    0.0076 drifted (different image)\n71058294    0.88221    2.358e-01    0.0255 drifted (different image)\n128491703    0.89268    2.166e-01    0.0233 drifted (different image)\n285039184    0.98206    3.607e-02    0.0044             same-image\n491730285    0.96336    7.347e-02    0.0080 drifted (different image)\n762019483    0.99155    1.694e-02    0.0022             same-image\n938174026    0.99401    1.199e-02    0.0017             same-image\n1409285713    0.94966    1.008e-01    0.0113 drifted (different image)\n2683910547    0.99693    6.145e-03    0.0011             same-image\n3851729406    0.98731    2.547e-02    0.0031             same-image\n4195820371    0.99805    3.914e-03    0.0006             same-image\n\nfinal-cosine: min=0.88221  mean=0.97722  max=0.99862\nsame-image seeds : 16/25\nbifurcated seeds : 0/25   (sudden trajectory jump = different picture, not degradation)\n\nGATE: mean >= 0.95 AND 0/25 bifurcated -> PASS\n\navg wall/seed: FP16 30.92s | INT8 13.18s (+57.4%)"
+      ],
+      "widgets_values_named": {
+        "text_0": "Saved: D:\\USERFILES\\ComfyUI\\ComfyUI\\models\\unet\\Moody-Moss-Mix-V4.1_00001__clean_native_convrot_int8_1796268735.safetensors\nlayers=185 convrot=185 plain_int8=0\nUNet: convrot=True group_size=256 linear=185 conv2d=0 plain=0 kept=193\n=== BENCHMARK: MOSS-Image subprocess trajectory bench complete ===\n 48%|████▊     | 12/25 [00:06<00:06,  1.91it/s]\n 52%|█████▏    | 13/25 [00:06<00:06,  1.91it/s]\n 56%|█████▌    | 14/25 [00:07<00:05,  1.91it/s]\n 60%|██████    | 15/25 [00:07<00:05,  1.91it/s]\n 64%|██████▍   | 16/25 [00:08<00:04,  1.91it/s]\n 68%|██████▊   | 17/25 [00:08<00:04,  1.91it/s]\n 72%|███████▏  | 18/25 [00:09<00:03,  1.91it/s]\n 76%|███████▌  | 19/25 [00:09<00:03,  1.91it/s]\n 80%|████████  | 20/25 [00:10<00:02,  1.91it/s]\n 84%|████████▍ | 21/25 [00:10<00:02,  1.91it/s]\n 88%|████████▊ | 22/25 [00:11<00:01,  1.91it/s]\n 92%|█████████▏| 23/25 [00:12<00:01,  1.91it/s]\n 96%|█████████▌| 24/25 [00:12<00:00,  1.91it/s]\n100%|██████████| 25/25 [00:13<00:00,  1.91it/s]\n100%|██████████| 25/25 [00:13<00:00,  1.91it/s]\n\n========================================================================\nDeterministic per-step latent trajectory divergence (FP16 vs ConvRot INT8)\n========================================================================\n[seed 42] final-cos=0.99128  max_step_drop=0.0021  -> same-image\n[seed 137] final-cos=0.99315  max_step_drop=0.0017  -> same-image\n[seed 849] final-cos=0.97476  max_step_drop=0.0058  -> drifted (different image)\n[seed 2024] final-cos=0.99152  max_step_drop=0.0022  -> same-image\n[seed 7391] final-cos=0.96477  max_step_drop=0.0085  -> drifted (different image)\n[seed 18429] final-cos=0.97239  max_step_drop=0.0066  -> drifted (different image)\n[seed 53082] final-cos=0.99742  max_step_drop=0.0008  -> same-image\n[seed 149206] final-cos=0.98718  max_step_drop=0.0034  -> same-image\n[seed 382715] final-cos=0.99862  max_step_drop=0.0004  -> same-image\n[seed 826401] final-cos=0.99711  max_step_drop=0.0008  -> same-image\n[seed 1938502] final-cos=0.98807  max_step_drop=0.0027  -> same-image\n[seed 4710928] final-cos=0.97870  max_step_drop=0.0054  -> drifted (different image)\n[seed 8391642] final-cos=0.99545  max_step_drop=0.0013  -> same-image\n[seed 15820493] final-cos=0.99689  max_step_drop=0.0008  -> same-image\n[seed 36192847] final-cos=0.96543  max_step_drop=0.0076  -> drifted (different image)\n[seed 71058294] final-cos=0.88221  max_step_drop=0.0255  -> drifted (different image)\n[seed 128491703] final-cos=0.89268  max_step_drop=0.0233  -> drifted (different image)\n[seed 285039184] final-cos=0.98206  max_step_drop=0.0044  -> same-image\n[seed 491730285] final-cos=0.96336  max_step_drop=0.0080  -> drifted (different image)\n[seed 762019483] final-cos=0.99155  max_step_drop=0.0022  -> same-image\n[seed 938174026] final-cos=0.99401  max_step_drop=0.0017  -> same-image\n[seed 1409285713] final-cos=0.94966  max_step_drop=0.0113  -> drifted (different image)\n[seed 2683910547] final-cos=0.99693  max_step_drop=0.0011  -> same-image\n[seed 3851729406] final-cos=0.98731  max_step_drop=0.0031  -> same-image\n[seed 4195820371] final-cos=0.99805  max_step_drop=0.0006  -> same-image\n\n--- Multi-seed summary ---\n    seed  final-cos    final-mse  max-drop                verdict\n      42    0.99128    1.744e-02    0.0021             same-image\n     137    0.99315    1.373e-02    0.0017             same-image\n     849    0.97476    5.044e-02    0.0058 drifted (different image)\n    2024    0.99152    1.698e-02    0.0022             same-image\n    7391    0.96477    7.028e-02    0.0085 drifted (different image)\n   18429    0.97239    5.516e-02    0.0066 drifted (different image)\n   53082    0.99742    5.172e-03    0.0008             same-image\n  149206    0.98718    2.563e-02    0.0034             same-image\n  382715    0.99862    2.780e-03    0.0004             same-image\n  826401    0.99711    5.806e-03    0.0008             same-image\n 1938502    0.98807    2.389e-02    0.0027             same-image\n 4710928    0.97870    4.267e-02    0.0054 drifted (different image)\n 8391642    0.99545    9.100e-03    0.0013             same-image\n15820493    0.99689    6.221e-03    0.0008             same-image\n36192847    0.96543    6.893e-02    0.0076 drifted (different image)\n71058294    0.88221    2.358e-01    0.0255 drifted (different image)\n128491703    0.89268    2.166e-01    0.0233 drifted (different image)\n285039184    0.98206    3.607e-02    0.0044             same-image\n491730285    0.96336    7.347e-02    0.0080 drifted (different image)\n762019483    0.99155    1.694e-02    0.0022             same-image\n938174026    0.99401    1.199e-02    0.0017             same-image\n1409285713    0.94966    1.008e-01    0.0113 drifted (different image)\n2683910547    0.99693    6.145e-03    0.0011             same-image\n3851729406    0.98731    2.547e-02    0.0031             same-image\n4195820371    0.99805    3.914e-03    0.0006             same-image\n\nfinal-cosine: min=0.88221  mean=0.97722  max=0.99862\nsame-image seeds : 16/25\nbifurcated seeds : 0/25   (sudden trajectory jump = different picture, not degradation)\n\nGATE: mean >= 0.95 AND 0/25 bifurcated -> PASS\n\navg wall/seed: FP16 30.92s | INT8 13.18s (+57.4%)"
       }
     },
     {
@@ -153,7 +159,7 @@
         "pinned": true
       },
       "order": 2,
-      "mode": 4,
+      "mode": 0,
       "inputs": [],
       "outputs": [
         {
@@ -175,10 +181,10 @@
         }
       },
       "widgets_values": [
-        "Wan2_1_VAE_fp32.safetensors"
+        "flux2-vae.safetensors"
       ],
       "widgets_values_named": {
-        "vae_name": "Wan2_1_VAE_fp32.safetensors"
+        "vae_name": "flux2-vae.safetensors"
       }
     },
     {
@@ -196,7 +202,7 @@
         "pinned": true
       },
       "order": 11,
-      "mode": 4,
+      "mode": 0,
       "inputs": [
         {
           "name": "model",
@@ -240,24 +246,26 @@
         }
       },
       "widgets_values": [
-        "SDXL",
+        "MOSS-Image",
         "",
         "D:\\USERFILES\\ComfyUI\\ComfyUI\\models\\unet",
         256,
         true,
         true,
         true,
-        true
+        true,
+        ""
       ],
       "widgets_values_named": {
-        "model_type": "SDXL",
+        "model_type": "MOSS-Image",
         "benchmark_prompt": "",
         "output_path": "D:\\USERFILES\\ComfyUI\\ComfyUI\\models\\unet",
         "group_size": 256,
         "convrot": true,
         "per_channel_int8": true,
         "benchmark_attention": true,
-        "run_benchmark": true
+        "run_benchmark": true,
+        "moss_clip_path": ""
       }
     },
     {
@@ -1084,7 +1092,7 @@
         "pinned": true
       },
       "order": 16,
-      "mode": 0,
+      "mode": 4,
       "inputs": [
         {
           "name": "model",
@@ -1135,7 +1143,8 @@
         true,
         true,
         true,
-        true
+        true,
+        ""
       ],
       "widgets_values_named": {
         "model_type": "SD1.5",
@@ -1145,7 +1154,8 @@
         "convrot": true,
         "per_channel_int8": true,
         "benchmark_attention": true,
-        "run_benchmark": true
+        "run_benchmark": true,
+        "moss_clip_path": ""
       }
     },
     {
@@ -1163,7 +1173,7 @@
         "pinned": true
       },
       "order": 8,
-      "mode": 0,
+      "mode": 4,
       "inputs": [],
       "outputs": [
         {
@@ -1220,7 +1230,7 @@
         "pinned": true
       },
       "order": 24,
-      "mode": 0,
+      "mode": 4,
       "inputs": [
         {
           "name": "text",
@@ -1245,12 +1255,6 @@
           "input_ue_unconnectable": {},
           "version": "7.8"
         }
-      },
-      "widgets_values": [
-        "Saved: D:\\USERFILES\\ComfyUI\\ComfyUI\\models\\unet\\0.5xxmix9realistic_v40+0.5BRA7_native_convrot_int8_1792272904.safetensors\nlayers=282 convrot=282 plain_int8=0\nUNet: convrot=True group_size=256 linear=184 conv2d=98 plain=0 kept=404\n=== BENCHMARK: SD1.5 subprocess trajectory bench (25 seeds) complete ===\n========================================================================\n[seed 42] final-cos=0.98524  max_step_drop=0.0020  -> same-image\n[seed 137] final-cos=0.97665  max_step_drop=0.0033  -> drifted (different image)\n[seed 849] final-cos=0.96341  max_step_drop=0.0048  -> drifted (different image)\n[seed 2024] final-cos=0.98124  max_step_drop=0.0024  -> same-image\n[seed 7391] final-cos=0.97558  max_step_drop=0.0032  -> drifted (different image)\n[seed 18429] final-cos=0.96543  max_step_drop=0.0053  -> drifted (different image)\n[seed 53082] final-cos=0.79762  max_step_drop=0.0269  -> drifted (different image)\n[seed 149206] final-cos=0.99913  max_step_drop=0.0001  -> same-image\n[seed 382715] final-cos=0.96209  max_step_drop=0.0053  -> drifted (different image)\n[seed 826401] final-cos=0.97448  max_step_drop=0.0037  -> drifted (different image)\n[seed 1938502] final-cos=0.98035  max_step_drop=0.0028  -> same-image\n[seed 4710928] final-cos=0.77574  max_step_drop=0.0299  -> drifted (different image)\n[seed 8391642] final-cos=0.98937  max_step_drop=0.0011  -> same-image\n[seed 15820493] final-cos=0.97984  max_step_drop=0.0025  -> drifted (different image)\n[seed 36192847] final-cos=0.95999  max_step_drop=0.0055  -> drifted (different image)\n[seed 71058294] final-cos=0.95664  max_step_drop=0.0055  -> drifted (different image)\n[seed 128491703] final-cos=0.98421  max_step_drop=0.0021  -> same-image\n[seed 285039184] final-cos=0.98210  max_step_drop=0.0024  -> same-image\n[seed 491730285] final-cos=0.99665  max_step_drop=0.0003  -> same-image\n[seed 762019483] final-cos=0.91077  max_step_drop=0.0107  -> drifted (different image)\n[seed 938174026] final-cos=0.99748  max_step_drop=0.0002  -> same-image\n[seed 1409285713] final-cos=0.99244  max_step_drop=0.0009  -> same-image\n[seed 2683910547] final-cos=0.98950  max_step_drop=0.0015  -> same-image\n[seed 3851729406] final-cos=0.99689  max_step_drop=0.0004  -> same-image\n[seed 4195820371] final-cos=0.99338  max_step_drop=0.0008  -> same-image\n\n--- Multi-seed summary ---\n    seed  final-cos    final-mse  max-drop                verdict\n      42    0.98524    7.107e-01    0.0020             same-image\n     137    0.97665    8.394e-01    0.0033 drifted (different image)\n     849    0.96341    1.219e+00    0.0048 drifted (different image)\n    2024    0.98124    9.582e-01    0.0024             same-image\n    7391    0.97558    1.065e+00    0.0032 drifted (different image)\n   18429    0.96543    1.895e+00    0.0053 drifted (different image)\n   53082    0.79762    6.517e+00    0.0269 drifted (different image)\n  149206    0.99913    4.527e-02    0.0001             same-image\n  382715    0.96209    1.541e+00    0.0053 drifted (different image)\n  826401    0.97448    7.089e-01    0.0037 drifted (different image)\n 1938502    0.98035    9.388e-01    0.0028             same-image\n 4710928    0.77574    6.489e+00    0.0299 drifted (different image)\n 8391642    0.98937    5.352e-01    0.0011             same-image\n15820493    0.97984    1.173e+00    0.0025 drifted (different image)\n36192847    0.95999    1.908e+00    0.0055 drifted (different image)\n71058294    0.95664    2.185e+00    0.0055 drifted (different image)\n128491703    0.98421    7.354e-01    0.0021             same-image\n285039184    0.98210    8.376e-01    0.0024             same-image\n491730285    0.99665    1.584e-01    0.0003             same-image\n762019483    0.91077    5.294e+00    0.0107 drifted (different image)\n938174026    0.99748    1.193e-01    0.0002             same-image\n1409285713    0.99244    3.116e-01    0.0009             same-image\n2683910547    0.98950    3.309e-01    0.0015             same-image\n3851729406    0.99689    1.567e-01    0.0004             same-image\n4195820371    0.99338    3.105e-01    0.0008             same-image\n\nfinal-cosine: min=0.77574  mean=0.96265  max=0.99913\nsame-image seeds : 13/25\nbifurcated seeds : 0/25   (sudden trajectory jump = different picture, not degradation)\n\navg wall/seed: FP16 1.86s | INT8 1.34s (+28.1%)"
-      ],
-      "widgets_values_named": {
-        "text_0": "Saved: D:\\USERFILES\\ComfyUI\\ComfyUI\\models\\unet\\0.5xxmix9realistic_v40+0.5BRA7_native_convrot_int8_1792272904.safetensors\nlayers=282 convrot=282 plain_int8=0\nUNet: convrot=True group_size=256 linear=184 conv2d=98 plain=0 kept=404\n=== BENCHMARK: SD1.5 subprocess trajectory bench (25 seeds) complete ===\n========================================================================\n[seed 42] final-cos=0.98524  max_step_drop=0.0020  -> same-image\n[seed 137] final-cos=0.97665  max_step_drop=0.0033  -> drifted (different image)\n[seed 849] final-cos=0.96341  max_step_drop=0.0048  -> drifted (different image)\n[seed 2024] final-cos=0.98124  max_step_drop=0.0024  -> same-image\n[seed 7391] final-cos=0.97558  max_step_drop=0.0032  -> drifted (different image)\n[seed 18429] final-cos=0.96543  max_step_drop=0.0053  -> drifted (different image)\n[seed 53082] final-cos=0.79762  max_step_drop=0.0269  -> drifted (different image)\n[seed 149206] final-cos=0.99913  max_step_drop=0.0001  -> same-image\n[seed 382715] final-cos=0.96209  max_step_drop=0.0053  -> drifted (different image)\n[seed 826401] final-cos=0.97448  max_step_drop=0.0037  -> drifted (different image)\n[seed 1938502] final-cos=0.98035  max_step_drop=0.0028  -> same-image\n[seed 4710928] final-cos=0.77574  max_step_drop=0.0299  -> drifted (different image)\n[seed 8391642] final-cos=0.98937  max_step_drop=0.0011  -> same-image\n[seed 15820493] final-cos=0.97984  max_step_drop=0.0025  -> drifted (different image)\n[seed 36192847] final-cos=0.95999  max_step_drop=0.0055  -> drifted (different image)\n[seed 71058294] final-cos=0.95664  max_step_drop=0.0055  -> drifted (different image)\n[seed 128491703] final-cos=0.98421  max_step_drop=0.0021  -> same-image\n[seed 285039184] final-cos=0.98210  max_step_drop=0.0024  -> same-image\n[seed 491730285] final-cos=0.99665  max_step_drop=0.0003  -> same-image\n[seed 762019483] final-cos=0.91077  max_step_drop=0.0107  -> drifted (different image)\n[seed 938174026] final-cos=0.99748  max_step_drop=0.0002  -> same-image\n[seed 1409285713] final-cos=0.99244  max_step_drop=0.0009  -> same-image\n[seed 2683910547] final-cos=0.98950  max_step_drop=0.0015  -> same-image\n[seed 3851729406] final-cos=0.99689  max_step_drop=0.0004  -> same-image\n[seed 4195820371] final-cos=0.99338  max_step_drop=0.0008  -> same-image\n\n--- Multi-seed summary ---\n    seed  final-cos    final-mse  max-drop                verdict\n      42    0.98524    7.107e-01    0.0020             same-image\n     137    0.97665    8.394e-01    0.0033 drifted (different image)\n     849    0.96341    1.219e+00    0.0048 drifted (different image)\n    2024    0.98124    9.582e-01    0.0024             same-image\n    7391    0.97558    1.065e+00    0.0032 drifted (different image)\n   18429    0.96543    1.895e+00    0.0053 drifted (different image)\n   53082    0.79762    6.517e+00    0.0269 drifted (different image)\n  149206    0.99913    4.527e-02    0.0001             same-image\n  382715    0.96209    1.541e+00    0.0053 drifted (different image)\n  826401    0.97448    7.089e-01    0.0037 drifted (different image)\n 1938502    0.98035    9.388e-01    0.0028             same-image\n 4710928    0.77574    6.489e+00    0.0299 drifted (different image)\n 8391642    0.98937    5.352e-01    0.0011             same-image\n15820493    0.97984    1.173e+00    0.0025 drifted (different image)\n36192847    0.95999    1.908e+00    0.0055 drifted (different image)\n71058294    0.95664    2.185e+00    0.0055 drifted (different image)\n128491703    0.98421    7.354e-01    0.0021             same-image\n285039184    0.98210    8.376e-01    0.0024             same-image\n491730285    0.99665    1.584e-01    0.0003             same-image\n762019483    0.91077    5.294e+00    0.0107 drifted (different image)\n938174026    0.99748    1.193e-01    0.0002             same-image\n1409285713    0.99244    3.116e-01    0.0009             same-image\n2683910547    0.98950    3.309e-01    0.0015             same-image\n3851729406    0.99689    1.567e-01    0.0004             same-image\n4195820371    0.99338    3.105e-01    0.0008             same-image\n\nfinal-cosine: min=0.77574  mean=0.96265  max=0.99913\nsame-image seeds : 13/25\nbifurcated seeds : 0/25   (sudden trajectory jump = different picture, not degradation)\n\navg wall/seed: FP16 1.86s | INT8 1.34s (+28.1%)"
       }
     },
     {
@@ -1362,7 +1366,8 @@
         true,
         true,
         true,
-        true
+        true,
+        ""
       ],
       "widgets_values_named": {
         "model_type": "SDXL",
@@ -1372,7 +1377,8 @@
         "convrot": true,
         "per_channel_int8": true,
         "benchmark_attention": true,
-        "run_benchmark": true
+        "run_benchmark": true,
+        "moss_clip_path": ""
       }
     },
     {
@@ -1415,12 +1421,6 @@
           "input_ue_unconnectable": {},
           "version": "7.8"
         }
-      },
-      "widgets_values": [
-        "Saved: D:\\USERFILES\\ComfyUI\\ComfyUI\\models\\unet\\waiIllustriousSDXL_v170_native_convrot_int8_1792181105.safetensors\nlayers=928 convrot=928 plain_int8=0\nUNet: convrot=True group_size=256 linear=743 conv2d=51 plain=0 kept=886 | CLIP: convrot=134 plain=0 kept=390\n\n[Benchmark Error] argument of type 'int' is not iterable"
-      ],
-      "widgets_values_named": {
-        "text_0": "Saved: D:\\USERFILES\\ComfyUI\\ComfyUI\\models\\unet\\waiIllustriousSDXL_v170_native_convrot_int8_1792181105.safetensors\nlayers=928 convrot=928 plain_int8=0\nUNet: convrot=True group_size=256 linear=743 conv2d=51 plain=0 kept=886 | CLIP: convrot=134 plain=0 kept=390\n\n[Benchmark Error] argument of type 'int' is not iterable"
       }
     },
     {
@@ -1777,20 +1777,32 @@
   "extra": {
     "ue_links": [],
     "ds": {
-      "scale": 0.3288830914913524,
+      "scale": 0.7049901147190702,
       "offset": [
-        1051.107255498338,
-        388.2490843764618
+        688.8494008393453,
+        38.67405217198174
       ]
     },
     "anomalous_hashes": {
-      "2_waiIllustriousSDXL_v170.safetensors": {
+      "2_Moody-Moss-Mix-V4.1_00001__clean.safetensors": {
         "hash": "",
-        "size": 6938040682
+        "size": 10164663992,
+        "url": ""
       },
-      "8_Wan2_1_VAE_fp32.safetensors": {
+      "6_Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP_hswq_convrot_int8.safetensors": {
         "hash": "",
-        "size": 507591244
+        "size": 9665636078,
+        "url": ""
+      },
+      "8_flux2-vae.safetensors": {
+        "hash": "",
+        "size": 336211292,
+        "url": ""
+      },
+      "17_CLIP-ViT-bigG-14-laion2B-39B-b160k.safetensors": {
+        "hash": "",
+        "size": 3689912664,
+        "url": ""
       },
       "20_noobaiXLControlnet_epsLineartRealistic.safetensors": {
         "hash": "",
@@ -1802,11 +1814,12 @@
       },
       "43_waiIllustriousSDXL_v170.safetensors": {
         "hash": "",
-        "size": 6938040682
+        "size": 6938040682,
+        "url": ""
       }
     },
     "links_added_by_ue": [],
-    "frontendVersion": "1.55.17",
+    "frontendVersion": "1.59.15",
     "VHS_latentpreview": false,
     "VHS_latentpreviewrate": 0,
     "VHS_MetadataImage": true,
@@ -1815,5 +1828,6 @@
   "extensions": {
     "seed_widgets": {}
   },
-  "version": 0.4
+  "version": 0.4,
+  "seed_widgets": {}
 }
