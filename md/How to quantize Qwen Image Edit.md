@@ -4,6 +4,8 @@ Use **native ConvRot INT8** via CLI (`Qwen_Image/native_convert_int8_convrot_qwe
 
 The post-convert fidelity benchmark is **latent-space trajectory divergence** (per-step cosine + bifurcation detection), which is a stronger measure than decoded SSIM for quantization accuracy.
 
+**Hardware**: a CUDA GPU with **48 GB or more VRAM** is recommended - the Qwen Image Edit DiT is 38.05 GiB in bfloat16, so a smaller card works only through ComfyUI offload.
+
 ## Clone the repository
 
 ```bash

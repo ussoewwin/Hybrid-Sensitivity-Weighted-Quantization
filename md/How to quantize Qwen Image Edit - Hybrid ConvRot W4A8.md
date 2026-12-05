@@ -7,10 +7,10 @@
 > with the reverse method and validate it with the deterministic 25-seed latent-trajectory
 > comparison.
 >
-> **Hardware**: a CUDA GPU with **24 GB or more VRAM** is recommended. The reference DiT is
-> 38.05 GiB in bfloat16, so a smaller card works but ComfyUI offloads and every calibration
-> forward is much slower (measured peak: 13.53 GiB for one 1024x1024 trajectory with offload).
-> Disk: keep room for the fp16 source, the INT8 pack and the hybrid pack together
+> **Hardware**: a CUDA GPU with **48 GB or more VRAM** is recommended. The reference DiT is
+> 38.05 GiB in bfloat16, so smaller cards work only through ComfyUI offload and every
+> calibration forward is much slower (measured peak with offload: 13.53 GiB for one 1024x1024
+> trajectory). Disk: keep room for the fp16 source, the INT8 pack and the hybrid pack together
 > (38.05 GiB + 20.46 GB for the INT8 pack, and about the same as the INT8 pack for the hybrid
 > on the reference checkpoint).
 
