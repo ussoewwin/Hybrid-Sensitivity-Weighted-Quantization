@@ -576,6 +576,7 @@ def run_card1_calib(
             x = torch.randn(
                 1,
                 16,
+                1,
                 int(latent_size),
                 int(latent_size),
                 device=device,
