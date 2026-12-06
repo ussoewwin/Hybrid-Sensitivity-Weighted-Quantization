@@ -8,8 +8,8 @@
 |---|---|---|
 | Complete ConvRot INT8 pack | `Z_Image/native_convert_int8_convrot_zi.py` | all converted layers INT8, rotation stamped per layer |
 | Per-layer trajectory impact | `Z_Image/diag_impact.py` | `impact/impact_<stem>.json` |
-| Reverse hybrid pack builder | `Z_Image/gen_reverse_nvfp4.py` | `<model>_hswq_hybrid_nv<K>_convrot_nvfp4.safetensors` |
-| `input_scale` calibration | `Z_Image/calib_input_scale_nvfp4.py` | `<model>_hswq_hybrid_nv<K>_convrot_nvfp4_calib.safetensors` |
+| Reverse hybrid pack builder | `Z_Image/gen_reverse_nvfp4.py` | `<model>_hswq_hybrid_nv<k>_convrot_nvfp4.safetensors` |
+| `input_scale` calibration | `Z_Image/calib_input_scale_nvfp4.py` | `<model>_hswq_hybrid_nv<k>_convrot_nvfp4_calib.safetensors` |
 | Acceptance gate | `benchmark/zi_convrot_nvfp4_traj_compare.py` | per-seed cosines, verdicts, gate verdict |
 | Runtime loader | `ComfyUI-HSWQ-Loader-and-Tools` | ComfyUI load of the pack |
 
@@ -832,7 +832,7 @@ $$\Delta_{\max} = \max_{i \ge 1}\big(\cos_{i-1} - \cos_i\big) > 0.05 \Rightarrow
    `--comfy-path` defaults to `ComfyUI-master`, `--steps` to 12, `--seed` to `42`; pass a seed list
    when the ranking should be averaged over several trajectories, and check `n_seeds` per layer
    afterwards.
-3. `gen_reverse_nvfp4.py <K> <name> <int8> <impact>` — start at r90. Read the
+3. `gen_reverse_nvfp4.py <k> <name> <int8> <impact>` — start at r90. Read the
    `converted {n_conv} layers to NVFP4` line; the boundary skip makes that number smaller than r.
 4. `calib_input_scale_nvfp4.py <base> <hybrid> <calib>` — confirm the `input_scale` key count
    equals the **converted** layer count from step 3, not r. `--samples` defaults to 32 and

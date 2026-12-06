@@ -8,7 +8,7 @@
 |---|---|---|
 | Complete ConvRot INT8 pack | `Flux1/native_convert_int8_convrot_flux.py` | every eligible Linear rotated and packed INT8, rotation stamped per layer |
 | Per-layer trajectory impact | `Flux1/diag_impact.py` | `impact/impact_<stem>.json` |
-| Reverse hybrid pack builder | `Flux1/gen_reverse_w4a8.py` | `<model>_hybrid_w<K>_convrot_w4a8.safetensors` |
+| Reverse hybrid pack builder | `Flux1/gen_reverse_w4a8.py` | `<model>_hybrid_w<k>_convrot_w4a8.safetensors` |
 | Complete W4A8 comparison pack | `Flux1/native_convert_w4a8_flux.py` | every eligible Linear packed W4A8, no protection |
 | Acceptance gate | `benchmark/flux1_convrot_w4a8_traj_compare.py` | per-seed cosines, verdicts |
 | Runtime | ComfyUI core + `ComfyUI-HSWQ-Loader-and-Tools` | ComfyUI load of the pack; the loader adds the LoRA residual |
@@ -924,7 +924,7 @@ $$\Delta_{\max} = \max_{i \ge 1}\big(\cos_{i-1} - \cos_i\big) > 0.05 \Rightarrow
 | `_unrotate(w_rot, gs)` | `W = W_rot H` per group; `H` symmetric normalised, so `H⁻¹ = H` |
 | `rel_mse(a, b)` | per-step relative MSE, averaged over steps |
 | `is_boundary_layer(name)` | the candidate filter (input/output heads, modulation, norms) |
-| `gen_reverse_w4a8.py <K> <out> <src> <impact>` | reverse hybrid builder |
+| `gen_reverse_w4a8.py <k> <out> <src> <impact>` | reverse hybrid builder |
 | `--fp16` (builder) | FP16 reference for the Card 1 delta; without it the INT8 dequant is used and under-corrects |
 | `--bias_correction` (builder) | Card 1 ON; requires `--calib_file`, `--clip_path`, `--clip_l_path`, `--comfy_path` |
 | `--num_calib_samples` / `--num_inference_steps` / `--latent_size` | calibration recipe (32 / 25 / 32) |
@@ -946,7 +946,7 @@ $$\Delta_{\max} = \max_{i \ge 1}\big(\cos_{i-1} - \cos_i\big) > 0.05 \Rightarrow
    --clip_l_path <clip_l> --comfy_path <ComfyUI>` — never reuse another model's file. `--steps`
    defaults to 25 and `--seed` to `42`; pass a seed list when the ranking should be averaged over
    several trajectories, and check `n_seeds` per layer afterwards.
-3. `Flux1/gen_reverse_w4a8.py <K> <name> <int8> <impact>` — start from a value of r that leaves a visible
+3. `Flux1/gen_reverse_w4a8.py <k> <name> <int8> <impact>` — start from a value of r that leaves a visible
    INT8 remainder; the measured run uses r170 of 228. Read the
    `converted {n_conv} layers to W4A8 (skipped boundary=..., non-256-group=...)` line; neither skip
    back-fills, so that number is the one to carry into step 4.

@@ -135,7 +135,7 @@ A hybrid file therefore holds three layer kinds:
 
 | Layer kind | Format | Which layers |
 |---|---|---|
-| W4A8 | `asym_w4a8_int8` (4-bit codes, INT8 activations) | the lowest-impact layers of the ranking, as many as the run converts (r170 = 170 layers) |
+| W4A8 | `asym_w4a8_int8` (4-bit codes, INT8 activations) | the r lowest-impact layers of the ranking (r170 = 170 layers) |
 | ConvRot INT8 protect | `int8_tensorwise` + `convrot` | the remaining converted layers |
 | Base dtype | source dtype, untouched | boundary layers (`img_in` / `txt_in` / `vector_in` / `time_in` / `guidance_in` / `final_layer` / `*_mod` / `modulation` / `norm`) |
 
@@ -197,7 +197,7 @@ python Flux1/gen_reverse_w4a8.py 170 \
   --out-dir "<path-to-output-dir>"
 ```
 
-- Positional arguments: `K`, output file name, INT8 pack, impact JSON.
+- Positional arguments: `k`, output file name, INT8 pack, impact JSON.
 - `--out-dir` must already exist; the writer creates its temp file inside it.
 - Layers whose `comfy_quant` is not ConvRot INT8 with `convrot_groupsize` 256 are skipped
   (the W4A8 requant path needs 256).

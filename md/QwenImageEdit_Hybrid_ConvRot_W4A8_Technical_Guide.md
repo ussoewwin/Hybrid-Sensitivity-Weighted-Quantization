@@ -8,7 +8,7 @@
 |---|---|---|
 | Complete ConvRot INT8 pack | `Qwen_Image/native_convert_int8_convrot_qwen.py` | every eligible Linear rotated and packed INT8, rotation stamped per layer |
 | Per-layer trajectory impact | `Qwen_Image/diag_impact.py` | `impact/impact_<stem>.json` |
-| Reverse hybrid pack builder | `Qwen_Image/gen_reverse_w4a8.py` | `<model>_hybrid_w<K>_convrot_w4a8.safetensors` |
+| Reverse hybrid pack builder | `Qwen_Image/gen_reverse_w4a8.py` | `<model>_hybrid_w<k>_convrot_w4a8.safetensors` |
 | Direct W4A8 pack builder | `Qwen_Image/hswq_convrot_w4a8_qwen_v1.0.py` | every eligible Linear packed W4A8 under the fixed structure blacklist |
 | Acceptance gate | `benchmark/qwen_image_edit_w4a8_traj_compare.py` | per-seed cosines, verdicts |
 | Runtime | ComfyUI core | ComfyUI load of the pack |
@@ -984,7 +984,7 @@ $$\text{saving}(N,K)=(NK+4N)-\left(\tfrac{NK}{2}+\tfrac{NK}{16}+4N+64\right)=\tf
 | `ck.dequantize_w4a8_int8_weight(...)` | the physical $[\,N,K\,]$ $\hat W$ used for the Card 1 delta |
 | `DualMonitor.update(x, y, m, w)` | the weighted running mean of §7.3 |
 | `compute_int8_bias_delta(W, W_q, mu)` | $\Delta b=(W_q-W)\mu$ (§7.1) |
-| `gen_reverse_w4a8.py <K> <out> <src> <impact>` | reverse hybrid builder; `--out-dir` must exist |
+| `gen_reverse_w4a8.py <k> <out> <src> <impact>` | reverse hybrid builder; `--out-dir` must exist |
 | `_find_qwen_key_prefix(keys)` | signature check: `img_in.weight` + `transformer_blocks.0.attn.to_q.weight` under the same prefix |
 | `--fp16` (builder) | base reference for the Card 1 delta; without it the INT8 dequant is used and under-corrects |
 | `--bias_correction` (builder) | Card 1 ON; requires `--calib_file`, `--clip_path`, `--comfy_path` |
@@ -1004,7 +1004,7 @@ $$\text{saving}(N,K)=(NK+4N)-\left(\tfrac{NK}{2}+\tfrac{NK}{16}+4N+64\right)=\tf
 2. `Qwen_Image/diag_impact.py <base> impact/impact_<stem>.json --artifact <int8> --clip_path
    <qwen2.5-vl-7b> --comfy_path <ComfyUI>` — never reuse another model's file, never use
    `--limit` for a ranking.
-3. `Qwen_Image/gen_reverse_w4a8.py <K> <name> <int8> <impact>` — start from a value of r that leaves a
+3. `Qwen_Image/gen_reverse_w4a8.py <k> <name> <int8> <impact>` — start from a value of r that leaves a
    visible INT8 remainder (the pool is 840 on the reference checkpoint).
 4. Optional Card 1: add `--bias_correction --fp16 <base> --calib_file <prompts> --clip_path
    <qwen2.5-vl-7b> --comfy_path <ComfyUI> --num_calib_samples 32 --num_inference_steps 25`;
