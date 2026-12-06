@@ -292,18 +292,18 @@ change with k). Search **sequentially, 10 at a time, one process at a time**:
    that still passes** — keep raising until it fails.
 3. Fails → lower k by 10 until it passes; that k is the answer.
 4. **Any k with bifurcated > 0 is rejected**, even if the mean ≥ 0.95.
-5. If a **size cap** is required, note that quality decreases monotonically with K: choose the
-   smallest K whose size fits the cap, then confirm it still passes the gate — if the cap forces K
+5. If a **size cap** is required, note that quality decreases monotonically with k: choose the
+   smallest k whose size fits the cap, then confirm it still passes the gate — if the cap forces k
    above the passing range, the cap is not achievable with this method for that checkpoint (the
    FP16-kept layers are the precision reserve).
 
 Notes for the V3.1 premise:
 
-- `K` counts ranked **pool** entries; layers skipped as boundary / not-found / ineligible do not
-  convert, so the final `converted:` count can be below K. `K` larger than the pool is capped by the
+- `k` counts ranked **pool** entries; layers skipped as boundary / not-found / ineligible do not
+  convert, so the final `converted:` count can be below k. `k` larger than the pool is capped by the
   pool size (715 on the reference checkpoint).
 - Measured reference point (reference checkpoint, `--artifact v31`, `--bias_correction`):
-  **K = 670 → mean final-cos 0.96241, 0/25 bifurcated, 4.54 GiB (size measured before the embedded-VAE removal)**. Re-measure for every other
+  **k = 670 → mean final-cos 0.96241, 0/25 bifurcated, 4.54 GiB (size measured before the embedded-VAE removal)**. Re-measure for every other
   checkpoint; do not transfer this value.
 
 ---
@@ -317,7 +317,7 @@ the repo root uploads a file with `huggingface_hub`; edit the values at the top 
 
 **Keep:** `<base>`, `impact/impact_<stem>.json`, `protect_<stem>.json`, and the final `<hybrid>` (production
 artifact).
-**Delete:** intermediate hybrids from rejected K values.
+**Delete:** intermediate hybrids from rejected k values.
 
 ---
 
@@ -365,7 +365,7 @@ within ComfyUI, without manual terminal commands.
 | `bias_correction` | node default `false` | Step 2 systematic INT8 bias cancellation. The Step 2 CLI reference flow passes `--bias_correction`; enable it to reproduce that flow. |
 | `run_benchmark` | `true` | Automated 25-seed deterministic trajectory gate on the FINAL pack (CLIP INT8 included). |
 | `impact_json` | — | Input terminal: the Step 1 impact json (fresh or stored). |
-| `k_layers` | node default `80` | K lowest-impact pool layers to convert (search per checkpoint, one process at a time). The widget is shared with the SD1.5 branch, whose production value is 80; start the SDXL search of Step 4 at `60`. |
+| `k_layers` | node default `80` | k lowest-impact pool layers to convert (search per checkpoint, one process at a time). The widget is shared with the SD1.5 branch, whose production value is 80; start the SDXL search of Step 4 at `60`. |
 
 Widgets used only by the SD1.5 branch (`fp16_budget_mb`, `convrot`) are ignored in the SDXL branch.
 
@@ -454,8 +454,8 @@ reverse hybrid.
 | `UNet key prefix: ''` | the checkpoint does not use the `model.diffusion_model.` / `diffusion_model.` layout |
 | `save_file` ValueError | `.comfy_quant` must be a **U8 tensor**, not raw bytes (handled inside the script) |
 | Sampling crawls (~1.1 it/s) and reserved VRAM balloons to ~17 GiB during calibration | `backend:cudaMallocAsync` (auto-appended by ComfyUI on cu13 torch) does not return freed blocks from the Diffusers calibration churn; the selector script strips it at import (measured: reserved 17.00 → 10.28 GiB). If you set the allocator yourself, omit `backend:` |
-| final cosine collapses | `K` beyond the checkpoint's boundary — lower K (Step 4) |
-| mean ≥ 0.95 but bifurcated > 0 | Reject this K; lower K by 10 (high-impact layers are breaking) |
+| final cosine collapses | `k` beyond the checkpoint's boundary — lower k (Step 4) |
+| mean ≥ 0.95 but bifurcated > 0 | Reject this k; lower k by 10 (high-impact layers are breaking) |
 | Numbers differ from a previous run | another GPU process was running, or `--steps` / seed set / machine differed; re-run on a quiet GPU with the fixed 25-seed set |
 | Process won't die | Kill the whole process tree (`taskkill /PID <parent> /T /F` on Windows) |
 
@@ -466,7 +466,7 @@ reverse hybrid.
 | `sdxl/diag_impact_sdxl.py` | Step 1 — per-layer ConvRot INT8 trajectory impact (optionally over the V3.1 pool) → `<impact>.json` |
 | `sdxl/build_protect_list_sdxl.py` | Step 1 helper — runs the permitted V3.1 selector and derives `protect_<stem>.json` (the FP16-kept layer list) |
 | `sdxl/quantize_sdxl_hswq_v3.1.py` | the V3.1 selector itself (calibration + weighted-histogram MSE + full SVD + 300 MiB budget) |
-| `sdxl/gen_reverse_int8_sdxl_v1.1.py` | Step 2 — reverse hybrid converter, artifact-era boundary set (K lowest-impact layers → ConvRot INT8, rest FP16) |
+| `sdxl/gen_reverse_int8_sdxl_v1.1.py` | Step 2 — reverse hybrid converter, artifact-era boundary set (k lowest-impact layers → ConvRot INT8, rest FP16) |
 | `sdxl/gen_reverse_int8_sdxl.py` | Step 2 alternative — same conversion with the newer boundary set |
 | `sdxl/auto_reverse_int8_sdxl.py` | one-command driver (Step 1 → Step 2 → optional 25-seed gate); `--legacy-gen` selects v1.1 |
 | `benchmark/sdxl_int8_traj_compare.py` | Step 3 — deterministic 25-seed per-step trajectory divergence (cosine, bifurcation) |
