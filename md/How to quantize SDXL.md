@@ -117,8 +117,8 @@ errors; never set `TORCH_LOGS` (torch import fails with an AttributeError).
 | `<impact>.json` | **created by Step 1** at `<repo>/impact/impact_<model>.json` — never downloaded, never copied from another model |
 | `protect_<stem>.json` | **created by Step 1** — the V3.1 selector's protected (FP16-kept) layer list, written next to `<impact>.json` |
 | `<stem>hswq_r32_1off_convrot_int8_repro.safetensors` | **created by Step 1** — the V3.1 selector's own pack, written next to `<base>` (its converted set defines the pool) |
-| `<hybrid>` | hybrid output of Step 2 (a name you pass on the command line, e.g. `<model>_rev_int<K>_convrot_int8.safetensors`) |
-| `<K>` | integer: how many lowest-impact pool layers to request (search this; not fixed) |
+| `<hybrid>` | hybrid output of Step 2 (a name you pass on the command line, e.g. `<model>_rev_int<k>_convrot_int8.safetensors`) |
+| `<k>` | integer: how many lowest-impact pool layers to request (search this; not fixed) |
 | `<comfy_path>` | folder that contains `comfy/` (bundled: `ComfyUI-master`) |
 
 **Path handling:** run everything from the repository root and pass paths **relative to the current
