@@ -9,9 +9,9 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 | Label | Meaning |
 |-------|---------|
-| `F1D_unlockV3.1on r170` | Reverse hybrid pack: the K = 170 lowest-impact layers moved to ConvRot W4A8, the remaining converted layers stay ConvRot INT8 |
-| `MYHuman-Flux_1.3 1off r180` | Reverse hybrid pack: the K = 180 lowest-impact layers moved to ConvRot W4A8, the remaining converted layers stay ConvRot INT8 |
-| `UltraRealistic_FineTune_Project_v4 1off r170` | Reverse hybrid pack: the K = 170 lowest-impact layers moved to ConvRot W4A8, the remaining converted layers stay ConvRot INT8 |
+| `F1D_unlockV3.1on r170` | Reverse hybrid pack with bias correction **ON**. `r170` is the run tag recorded verbatim in the score log; the log does not define it, and this report does not assign a meaning to it. |
+| `MYHuman-Flux_1.3 1off r180` | Reverse hybrid pack with bias correction **OFF**. `r180` is the run tag recorded verbatim in the score log; the log does not define it, and this report does not assign a meaning to it. |
+| `UltraRealistic_FineTune_Project_v4 1off r170` | Reverse hybrid pack with bias correction **OFF**. `r170` is the run tag recorded verbatim in the score log; the log does not define it, and this report does not assign a meaning to it. |
 
 ---
 
@@ -203,5 +203,5 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
   - `same-image`: per-seed final cosine ≥ 0.98, producing virtually indistinguishable generation.
   - `drifted (different image)`: gradual, continuous deviation across steps while maintaining coherent compositional structure.
   - `bifurcated @step N`: discontinuous trajectory jump at step N.
-- **Setup tags:** `r170` = K = 170 lowest-impact layers moved to ConvRot W4A8 by `Flux1/gen_reverse_w4a8.py`; the rest stay ConvRot INT8. Taken verbatim from each run tag in `flux1w4a8.txt`.
+- **Setup tags:** `r170` / `r180` = the run tags, taken verbatim from `flux1w4a8.txt`. The log does not define the tags; no meaning and no K value are asserted in this report.
 - **Protocol:** 25 fixed seeds from the standard seed set. The resolution, step count, cfg, sampler and scheduler of this run are not written in the score log; the script defaults are 12 steps, 1024×1024, cfg 1.0, euler / simple. See [How to quantize Flux1 - Hybrid ConvRot W4A8](../md/How%20to%20quantize%20Flux1%20-%20Hybrid%20ConvRot%20W4A8.md).
