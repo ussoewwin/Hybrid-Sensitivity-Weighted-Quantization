@@ -31,7 +31,7 @@ measured value it produces. Every later section is a consequence of §2.
 
 This pipeline builds a **4-bit hybrid** Z-Image DiT from a pack that is already quantized:
 the input is the **ConvRot INT8 UNet** (every converted layer rotated and packed INT8, error
-near zero), and the builder converts the lowest-impact layers to NVFP4 in ascending
+near zero), and the builder converts the **r** lowest-impact layers to NVFP4 in ascending
 order of measured trajectory impact**. The ordering comes from `diag_impact.py`, which replaces
 one layer at a time with its **true NVFP4 round-trip reconstruction** (E2M1 4-bit codes in
 16-element blocks with a global scale, the same `comfy_kitchen` kernel that produces the
@@ -407,7 +407,7 @@ in §11 a one-dimensional sweep.
 Three details of the loop matter when reading a build log:
 
 - **The boundary skip does not back-fill.** `ranked[:a.k]` is a fixed slice, and a boundary module
-  inside it is skipped (`SKIP (boundary layer)`), so the number of converted layers is $\le r$.
+  inside it is skipped (`SKIP (boundary layer)`), so the number of converted layers is at most k.
   The log prints the real count as `converted {n_conv} layers to NVFP4`; compare that number, not
   k, against the `input_scale` key count written by the calibration (§7).
 - **The sort assumes finite values.** `sorted(imp.items(), key=lambda kv: kv[1])` orders whatever

@@ -39,7 +39,7 @@ pack, so §10 records the measurements that were taken and states the gate resul
 
 This pipeline builds a **4-bit hybrid** Qwen Image Edit DiT from a pack that is already
 quantized: the input is the **ConvRot INT8 pack** (every converted layer rotated and packed INT8,
-error near zero), and the builder moves the lowest-impact layers to ConvRot W4A8 in ascending
+error near zero), and the builder moves the **r** lowest-impact layers to ConvRot W4A8 in ascending
 order of measured trajectory impact**. The ordering comes from `diag_impact.py`, which replaces
 one layer at a time with its **true ConvRot INT8 reconstruction in the original basis** and
 records the per-step latent divergence of a full sampling trajectory; the score is the mean
@@ -52,7 +52,7 @@ pack sidecars, so the file loads in **Load Diffusion Model** / **UNetLoader**. M
 reference checkpoint: the bfloat16 DiT is **40,861,031,560 bytes (38.05 GiB)** with **1,934
 tensors**; the INT8 pack is **20,458,757,737 bytes** with **846 ConvRot layers** (845 at
 `convrot_groupsize` 256, `img_in` at 64 because its $K$ is 64); **840** of them are W4A8
-eligible; a one-layer conversion (r1) produced a pack of **20.454629273 GB (decimal)** whose
+eligible; a one-layer conversion (k = 1) produced a pack of **20.454629273 GB (decimal)** whose
 metadata still lists all 846 layers with exactly one re-stamped as `asym_w4a8_int8`.
 
 ---
@@ -538,7 +538,7 @@ per layer, one cut. The k argument is the whole control surface, which is what m
 a one-dimensional sweep. Three filters apply inside the loop, and each is counted and printed:
 boundary layers (`n_skip_boundary`), layers without the ConvRot INT8 group-256 stamp
 (`n_skip_not_256`), and keys the pack does not carry. Measured on the reference pack with
-r1: `ranked layers available: 1`, `converted 1 layers to W4A8 (skipped boundary=0,
+k = 1: `ranked layers available: 1`, `converted 1 layers to W4A8 (skipped boundary=0,
 non-256-group=0)`.
 
 ### 6.2 Conversion of one layer, step by step
@@ -606,7 +606,7 @@ grouped-int8 load path verifies `weight.shape[1] * 8 == _orig_shape[1] * bits` (
 whose packed width does not match its declared K therefore fails at load instead of running with
 a mis-sized weight; the group count follows from `K / 16` and needs no stamp field either.
 
-**Measured key delta of a one-layer conversion** (reference pack, r1, layer
+**Measured key delta of a one-layer conversion** (reference pack, k = 1, layer
 `transformer_blocks.0.attn.add_k_proj`, shape `[3072, 3072]`):
 
 | Key | Before | After |
@@ -851,7 +851,7 @@ What **is** measured, all on the reference checkpoint:
 | INT8 base pack | 20,458,757,737 B, 3,626 keys, 846 ConvRot layers (845 × group 256, `img_in` group 64) |
 | W4A8-eligible 2-D Linears | 840 (routing rule and `diag_impact.py` agree) |
 | Boundary tensors kept in base dtype | 6 (shapes in §4.5) |
-| One-layer hybrid (r1) | 20,454,629,273 B; `converted 1 layers to W4A8 (skipped boundary=0, non-256-group=0)` |
+| One-layer hybrid (k = 1) | 20,454,629,273 B; `converted 1 layers to W4A8 (skipped boundary=0, non-256-group=0)` |
 | Stamp of the converted layer | `{"format": "asym_w4a8_int8", "group_size": 16, "convrot_groupsize": 256}` |
 | Key delta of the conversion | `+weight_s_rel`, `+weight_s_channel`, `+weight_codebook`, `−weight_scale` |
 | Calibration (1 sample × 2 steps, 32×32 latent, INT8 pack) | `act_mean` on 847 layers, identity map 846, exit 0 |
