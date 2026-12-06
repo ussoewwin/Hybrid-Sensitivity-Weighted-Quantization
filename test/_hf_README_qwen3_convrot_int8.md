@@ -90,11 +90,13 @@ and the limits of what that measurement can show - is in
 repository.
 
 ## 🤝 Credits & Acknowledgments
-- Upstream Qwen3 4B Abliterated: `huihui-ai/Qwen3-4B-abliterated`
-- Upstream Qwen3 8B Abliterated: `huihui-ai/Qwen3-8B-abliterated`
-- Upstream Qwen3 VL 4B Thinking Abliterated: `huihui-ai/Huihui-Qwen3-VL-4B-Thinking-abliterated`
-- Upstream Qwen3 VL 4B Instruct Abliterated: `huihui-ai/Huihui-Qwen3-VL-4B-Instruct-abliterated`
-- Original Base Architecture: Qwen Team (`Qwen/Qwen3`)
+- **Upstream Qwen3 4B Abliterated:** [huihui-ai/Qwen3-4B-abliterated](https://huggingface.co/huihui-ai/Qwen3-4B-abliterated) (`Apache-2.0`)
+- **Upstream Qwen3 8B Abliterated:** [huihui-ai/Qwen3-8B-abliterated](https://huggingface.co/huihui-ai/Qwen3-8B-abliterated) (`Apache-2.0`)
+- **Upstream Qwen3 VL 4B Thinking Abliterated:** [huihui-ai/Huihui-Qwen3-VL-4B-Thinking-abliterated](https://huggingface.co/huihui-ai/Huihui-Qwen3-VL-4B-Thinking-abliterated) (`Apache-2.0`)
+- **Upstream Qwen3 VL 4B Instruct Abliterated:** [huihui-ai/Huihui-Qwen3-VL-4B-Instruct-abliterated](https://huggingface.co/huihui-ai/Huihui-Qwen3-VL-4B-Instruct-abliterated) (`Apache-2.0`)
+- **Original Base Architectures:** Qwen Team (`Qwen/Qwen3-4B`, `Qwen/Qwen3-8B`, `Qwen/Qwen3-VL-4B`, `Apache-2.0`)
+- **Quantization Framework:** [Hybrid-Sensitivity-Weighted-Quantization (HSWQ)](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization) (quantization scripts and tooling licensed under `AGPL-3.0`)
 
 ## 📜 License
-This repository follows the **Apache 2.0** license. Please also abide by the original licenses and usage guidelines established by upstream authors and the Qwen Team.
+- **Model Weights:** Released under the **Apache 2.0** license, inherited from the upstream `huihui-ai` releases and Qwen Team base architectures. Please abide by the original licenses and usage guidelines.
+- **Quantization Tooling:** HSWQ quantization scripts and repository code are licensed under **AGPL-3.0**.

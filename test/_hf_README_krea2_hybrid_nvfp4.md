@@ -1,5 +1,6 @@
 ---
 license: other
+base_model: black-forest-labs/FLUX.1-Krea-dev
 tags:
 - text-to-image
 - krea2
@@ -10,7 +11,6 @@ tags:
 - comfyui
 - controlnet
 - photorealistic
-- creativeml-openrail-m
 library_name: nunchaku
 ---
 
@@ -43,8 +43,8 @@ High-fidelity Hybrid ConvRot NVFP4 quantization for **Krea2** architecture model
 
 | Filename | Base Model | Version | License |
 | :--- | :--- | :--- | :--- |
-| moodyKrea2Mix_v70_hswq_nv103_hybrid_convrot_nvfp4.safetensors | Moody Krea2 Mix | v7.0 (nv103) | CreativeML Open RAIL++-M |
-| moodyCutieMixKrea2_v30_hswq_nv108_hybrid_convrot_nvfp4.safetensors | Moody Cutie Mix Krea2 | v3.0 (nv108) | CreativeML Open RAIL++-M |
+| moodyKrea2Mix_v70_hswq_nv103_hybrid_convrot_nvfp4.safetensors | [Moody Krea 2 Mix](https://civitai.red/models/2731187) | v7.0 (nv103) | Civitai Custom (Credit Req., No Deriv., RentCivit) / FLUX.1-dev NC (Base) |
+| moodyCutieMixKrea2_v30_hswq_nv108_hybrid_convrot_nvfp4.safetensors | [Moody Cutie Mix](https://civitai.red/models/2764429) | v3.0 (nv108) | Civitai Custom (Credit Req., No Deriv., RentCivit) / FLUX.1-dev NC (Base) |
 
 ---
 
@@ -54,10 +54,13 @@ High-fidelity Hybrid ConvRot NVFP4 quantization for **Krea2** architecture model
 We extend our deepest respect and gratitude to the **Nunchaku Team** for their groundbreaking work on SVDQ quantization and for sharing their models with the community. This collection relies heavily on their research and original implementation.
 - **Original Repository:** [nunchaku-tech/nunchaku-sdxl](https://huggingface.co/nunchaku-tech/nunchaku-sdxl)
 
-### Base Models
+### Base Models & Upstream Terms
 These models are derivatives of their respective creators. All credit for aesthetic tuning and model training belongs to the original creators.
-- **Moody Krea2 Mix / Moody Cutie Mix Krea2**: Created by [catlover1937](https://civitai.red/user/catlover1937).
+- **Moody Krea 2 Mix / Moody Cutie Mix (Krea2)**: Created by [catlover1937](https://civitai.red/user/catlover1937) ([Moody Krea 2 Mix](https://civitai.red/models/2731187) / [Moody Cutie Mix](https://civitai.red/models/2764429)).
+  - **Civitai Permissions:** Attribution required (`allowNoCredit: false`), Commercial Use limited to `RentCivit` (`allowCommercialUse: RentCivit`), Derivatives disallowed (`allowDerivatives: false`), Different License disallowed (`allowDifferentLicense: false`).
+- **Base Architecture:** [black-forest-labs/FLUX.1-Krea-dev](https://huggingface.co/black-forest-labs/FLUX.1-Krea-dev) (`FLUX.1-dev Non-Commercial License`).
+- **Quantization Framework:** [Hybrid-Sensitivity-Weighted-Quantization](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization) (quantization scripts and tooling licensed under `AGPL-3.0`).
 
 ---
 
-**Disclaimer:** These models are provided for optimization and research purposes. Please adhere to the original licenses of the base models.
+**Disclaimer:** These models are provided for optimization and research purposes. Please adhere to the original licenses and non-commercial / creator terms of the base models.

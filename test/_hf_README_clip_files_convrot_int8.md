@@ -5,6 +5,7 @@ base_model:
   - zer0int/CLIP-SAE-ViT-L-14
   - zer0int/CLIP-GmP-ViT-L-14
   - laion/CLIP-ViT-bigG-14-laion2B-39B-b160k
+  - laion/CLIP-ViT-H-14-laion2B-s32B-b79K
   - zer0int/LongCLIP-GmP-ViT-L-14
   - google/flan-t5-xxl
   - Goekdeniz-Guelmez/Josiefied-Qwen3-0.6B-abliterated-v1
@@ -82,10 +83,12 @@ and the limits of what that measurement can show - is in
 repository.
 
 ## 📜 Credits & License
-- **OpenAI CLIP ViT-L/14:** [openai/clip-vit-large-patch14](https://huggingface.co/openai/clip-vit-large-patch14) (MIT License)
-- **CLIP-SAE and CLIP-GmP checkpoints:** [zer0int/CLIP-SAE-ViT-L-14](https://huggingface.co/zer0int/CLIP-SAE-ViT-L-14) and [zer0int/CLIP-GmP-ViT-L-14](https://huggingface.co/zer0int/CLIP-GmP-ViT-L-14) (MIT License each)
-- **LongCLIP-GmP checkpoint:** [zer0int/LongCLIP-GmP-ViT-L-14](https://huggingface.co/zer0int/LongCLIP-GmP-ViT-L-14) (a CLIP model by OpenAI, MIT License); its declared base [BeichenZhang/LongCLIP-L](https://huggingface.co/BeichenZhang/LongCLIP-L) is Apache-2.0 License
-- **Google Flan-T5 XXL:** [google/flan-t5-xxl](https://huggingface.co/google/flan-t5-xxl) (Apache-2.0 License)
-- **Josiefied Qwen3 0.6B Abliterated:** [Goekdeniz-Guelmez/Josiefied-Qwen3-0.6B-abliterated-v1](https://huggingface.co/Goekdeniz-Guelmez/Josiefied-Qwen3-0.6B-abliterated-v1); its base `Qwen/Qwen3-0.6B` is Apache-2.0 License
-- **Quantization Pipeline:** [HSWQ / ConvRot INT8 Suite](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization)
-- **Base Licenses:** Please adhere to the individual upstream licenses of the respective foundation models.
+- **OpenAI CLIP ViT-L/14:** [openai/clip-vit-large-patch14](https://huggingface.co/openai/clip-vit-large-patch14) / [comfyanonymous/flux_text_encoders](https://huggingface.co/comfyanonymous/flux_text_encoders) ([OpenAI CLIP MIT License](https://github.com/openai/CLIP/blob/main/LICENSE) / `Apache-2.0` repackaging)
+- **CLIP-SAE and CLIP-GmP checkpoints:** [zer0int/CLIP-SAE-ViT-L-14](https://huggingface.co/zer0int/CLIP-SAE-ViT-L-14) and [zer0int/CLIP-GmP-ViT-L-14](https://huggingface.co/zer0int/CLIP-GmP-ViT-L-14) (`MIT` License each)
+- **CLIP ViT-H/14 & ViT-bigG/14 (OpenCLIP LAION-2B):** [laion/CLIP-ViT-H-14-laion2B-s32B-b79K](https://huggingface.co/laion/CLIP-ViT-H-14-laion2B-s32B-b79K) and [laion/CLIP-ViT-bigG-14-laion2B-39B-b160k](https://huggingface.co/laion/CLIP-ViT-bigG-14-laion2B-39B-b160k) (`MIT` License each)
+- **LongCLIP-GmP checkpoint:** [zer0int/LongCLIP-GmP-ViT-L-14](https://huggingface.co/zer0int/LongCLIP-GmP-ViT-L-14) (derived from [BeichenZhang/LongCLIP-L](https://huggingface.co/BeichenZhang/LongCLIP-L), `Apache-2.0` License; OpenAI CLIP `MIT` License)
+- **Google Flan-T5 XXL:** [google/flan-t5-xxl](https://huggingface.co/google/flan-t5-xxl) (`Apache-2.0` License)
+- **Josiefied Qwen3 0.6B Abliterated:** [Goekdeniz-Guelmez/Josiefied-Qwen3-0.6B-abliterated-v1](https://huggingface.co/Goekdeniz-Guelmez/Josiefied-Qwen3-0.6B-abliterated-v1); base architecture [Qwen/Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) (`Apache-2.0` License)
+- **WeVisOne-VL 4B:** [tencent/WeVisOne-VL-4B](https://huggingface.co/tencent/WeVisOne-VL-4B) (`Apache-2.0` License)
+- **Quantization Pipeline:** [HSWQ / ConvRot INT8 Suite](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization) (quantization scripts and tooling licensed under `AGPL-3.0`)
+- **Base Licenses:** Quantized model weights inherit and remain subject to the individual upstream licenses of their respective foundation models (`MIT` / `Apache-2.0`).

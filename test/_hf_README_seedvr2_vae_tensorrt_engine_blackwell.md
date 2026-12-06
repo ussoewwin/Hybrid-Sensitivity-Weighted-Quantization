@@ -1,5 +1,6 @@
 ---
 license: apache-2.0
+base_model: Comfy-Org/SeedVR2
 tags:
   - seedvr2
   - seedvr
@@ -85,13 +86,13 @@ Connect the `SEEDVR2_VAE` outputs from **`SeedVR2 Load TensorRT VAE Decoder`** a
 ![Usage Example - TensorRT VAE Nodes](docs/usage_02.png)
 
 ## 📜 Credits & References
-- **ComfyUI TensorRT Loader:** [ComfyUI-SeedVR2-VideoUpscaler-with-TensorRT](https://github.com/ussoewwin/ComfyUI-SeedVR2-VideoUpscaler-with-TensorRT)
-- **SeedVR / SeedVR2 Foundation:** ByteDance Seed Team ([ByteDance-Seed/SeedVR](https://github.com/ByteDance-Seed/SeedVR))
-- **Official VAE Checkpoint:** [Comfy-Org/SeedVR2](https://huggingface.co/Comfy-Org/SeedVR2) (`seedvr2_ema_vae_fp16.safetensors`)
+- **ComfyUI TensorRT Loader:** [ComfyUI-SeedVR2-VideoUpscaler-with-TensorRT](https://github.com/ussoewwin/ComfyUI-SeedVR2-VideoUpscaler-with-TensorRT) (`Apache-2.0`)
+- **SeedVR / SeedVR2 Foundation:** ByteDance Seed Team ([ByteDance-Seed/SeedVR](https://github.com/ByteDance-Seed/SeedVR), `Apache-2.0`)
+- **Official VAE Checkpoint:** [Comfy-Org/SeedVR2](https://huggingface.co/Comfy-Org/SeedVR2) (`seedvr2_ema_vae_fp16.safetensors`, `Apache-2.0`)
 - **ComfyUI Implementation:** [NumZ](https://github.com/numz) & [AInVFX](https://www.youtube.com/@AInVFX) ([ComfyUI-SeedVR2_VideoUpscaler](https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler))
 - **TensorRT VAE Architecture Inspiration:** [VRGDG-SeedVR2-TensorRT-Studio](https://github.com/vrgamegirl19/VRGDG-SeedVR2-TensorRT-Studio)
-- **Acceleration Framework:** [NVIDIA TensorRT](https://developer.nvidia.com/tensorrt)
-- **License:** [Apache-2.0 License](https://www.apache.org/licenses/LICENSE-2.0)
+- **Acceleration Framework:** [NVIDIA TensorRT](https://developer.nvidia.com/tensorrt) (runtime governed by the [NVIDIA TensorRT Software License Agreement](https://docs.nvidia.com/deeplearning/tensorrt/sla/index.html))
+- **Model / Engine License:** [Apache-2.0 License](https://www.apache.org/licenses/LICENSE-2.0) (inherited from `ByteDance-Seed/SeedVR` and `Comfy-Org/SeedVR2`; repository tooling licensed under `Apache-2.0` / HSWQ scripts under `AGPL-3.0`)
 
 ## 📚 Detailed documentation
 

@@ -53,10 +53,10 @@ no manual dequantization step is required. No `config.json` or tokenizer needs
 to sit beside the pack.
 
 ## 📜 Credits & License
-- **Base Architecture & Model:** [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) (Qwen Team, Apache 2.0)
-- **Abliteration / heretic fine tune & merge:** [h3fn3r/Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP](https://huggingface.co/h3fn3r/Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP) (merged from the split files)
-- **Quantization Framework:** [HSWQ / ConvRot INT8 Pipeline](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization)
-- **License:** Apache 2.0 (inherited from the base model)
+- **Base Architecture & Model:** [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) (Qwen Team, `Apache-2.0`)
+- **Abliteration / Heretic Fine-Tune & Merge:** [h3fn3r/Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP](https://huggingface.co/h3fn3r/Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP) (`Apache-2.0`, merged from split files)
+- **Quantization Framework:** [HSWQ / ConvRot INT8 Pipeline](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization) (quantization scripts and tooling licensed under `AGPL-3.0`)
+- **Model Weights License:** `Apache-2.0` (inherited from the base model and upstream fine-tune)
 
 ## 📚 Detailed documentation
 

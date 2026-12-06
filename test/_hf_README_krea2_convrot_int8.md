@@ -1,5 +1,6 @@
 ---
 license: other
+base_model: black-forest-labs/FLUX.1-Krea-dev
 tags:
 - text-to-image
 - krea2
@@ -31,7 +32,7 @@ High-fidelity **HSWQ ConvRot INT8** quantization for **Krea2** (`SingleStreamDiT
 
 | Filename | Base Model | Version | Quantization | File Size | License |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `moodyKrea2MixUncensoredV8SEGoes_v8se_hswq_128_covrot_int8.safetensors` | [Moody Krea 2 Mix](https://civitai.red/models/2731187?modelVersionId=3353325) | V8SE | HSWQ ConvRot INT8 (`int8_tensorwise`) | ~14.13 GB (13.16 GiB) | Original Base Model License |
+| `moodyKrea2MixUncensoredV8SEGoes_v8se_hswq_128_covrot_int8.safetensors` | [Moody Krea 2 Mix](https://civitai.red/models/2731187?modelVersionId=3353325) | V8SE | HSWQ ConvRot INT8 (`int8_tensorwise`) | ~14.13 GB (13.16 GiB) | Civitai Custom (Credit Req., No Deriv., RentCivit) / FLUX.1-dev NC (Base) |
 
 ---
 
@@ -61,16 +62,18 @@ Deterministic 25-seed latent-trajectory comparison on `moodyKrea2MixUncensoredV8
 
 ## 📜 Credits & License
 
-### Base Models
+### Base Models & Upstream Terms
 These models are derivatives of their respective creators. All credit for aesthetic tuning and model training belongs to the original creators.
-- **Moody Krea 2 Mix (V8SE)**: Created by [catlover1937](https://civitai.red/user/catlover1937) ([Model Page](https://civitai.red/models/2731187)).
+- **Moody Krea 2 Mix (V8SE)**: Created by [catlover1937](https://civitai.red/user/catlover1937) ([Model Page](https://civitai.red/models/2731187?modelVersionId=3353325)).
+  - **Civitai Permissions:** Attribution required (`allowNoCredit: false`), Commercial Use limited to `RentCivit` (`allowCommercialUse: RentCivit`), Derivatives disallowed (`allowDerivatives: false`), Different License disallowed (`allowDifferentLicense: false`).
+- **Base Architecture:** [black-forest-labs/FLUX.1-Krea-dev](https://huggingface.co/black-forest-labs/FLUX.1-Krea-dev) (`FLUX.1-dev Non-Commercial License`).
 
 ### Quantization Framework
-- **HSWQ / ConvRot INT8 Pipeline**: [Hybrid-Sensitivity-Weighted-Quantization](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization)
+- **HSWQ / ConvRot INT8 Pipeline**: [Hybrid-Sensitivity-Weighted-Quantization](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization) (quantization scripts and tooling licensed under `AGPL-3.0`).
 
 ---
 
-**Disclaimer:** These models are provided for optimization and research purposes. Please adhere to the original licenses and terms of the base models.
+**Disclaimer:** These models are provided for optimization and research purposes. Please adhere to the original licenses and non-commercial / creator terms of the base models.
 
 ## 📚 Detailed documentation
 

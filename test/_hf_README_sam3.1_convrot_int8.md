@@ -1,7 +1,7 @@
 ---
 license: other
 license_name: sam-license
-license_link: https://github.com/facebookresearch/segment-anything/blob/main/LICENSE
+license_link: https://github.com/facebookresearch/sam3/blob/main/LICENSE
 base_model:
 - facebook/sam3.1
 - Comfy-Org/sam3.1
@@ -60,6 +60,6 @@ and the limits of what that measurement can show - is in
 repository.
 
 ## 📜 Credits & License
-- **Base Architecture & Model:** [Comfy-Org/sam3.1](https://huggingface.co/Comfy-Org/sam3.1) / [facebook/sam3.1](https://huggingface.co/facebook/sam3.1) (Meta SAM / Segment Anything Team)
-- **Quantization Framework:** [HSWQ / ConvRot INT8 Pipeline](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization)
-- **License:** [SAM License (Meta SAM License)](https://github.com/facebookresearch/segment-anything/blob/main/LICENSE)
+- **Base Architecture & Model:** [Comfy-Org/sam3.1](https://huggingface.co/Comfy-Org/sam3.1) / [facebook/sam3.1](https://huggingface.co/facebook/sam3.1) (Meta Segment Anything Team)
+- **Quantization Framework:** [HSWQ / ConvRot INT8 Pipeline](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization) (quantization scripts and tooling licensed under `AGPL-3.0`)
+- **Model License:** [Meta SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) ([Comfy-Org/sam3.1 LICENSE](https://huggingface.co/Comfy-Org/sam3.1/blob/main/LICENSE)) — weights remain subject to Meta's SAM License terms.
