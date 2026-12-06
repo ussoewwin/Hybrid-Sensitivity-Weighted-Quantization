@@ -1,7 +1,7 @@
 # Diag → Reverse Hybrid Quantization (SDXL, v1.1) — Technical Guide
 
-**Document version:** 3.0
-**Date:** 2026-09-18
+**Document version:** 3.1
+**Date:** 2026-12-06
 **Scope:** the SDXL ConvRot INT8 reverse hybrid, as implemented by
 
 | Stage | Script |
@@ -21,9 +21,11 @@ variant has its own how-to.
 [How to quantize SDXL](How%20to%20quantize%20SDXL.md) (the CLI contract).
 
 This document describes the **machinery**: what is measured, with which kernel, on which trajectory,
-with which ranking contract, and how the hybrid file is written. The mathematics of *why* a per-layer
-scalar is only the first-order term of the sampling map — and why the reverse method measures in the
-low-error regime — is in the companion theory guide.
+with which ranking contract, and how the hybrid file is written. §2 derives every object the
+pipeline computes from the code itself (the Hadamard rotation, the two INT8 packers, the injected
+reconstruction, the rotated-bias correction, the V3.1 statistics and the size identity); the
+mathematics of *why* a per-layer scalar is only the first-order term of the sampling map — and why
+the reverse method measures in the low-error regime — is in the companion theory guide.
 
 ---
 
@@ -43,7 +45,12 @@ regime**, where the interaction terms of the sampling map are negligible — whi
 is committed in ascending order and why the boundary of usability (the largest `K` that still passes)
 is **measured, never extrapolated**.
 
-## 2. Notation
+## 2. Mathematical foundations
+
+Every formula in this section is taken from the three scripts named in the table above; the code is
+the definition and this section derives what the code computes.
+
+### 2.1 Notation
 
 | Term | Meaning |
 |---|---|
@@ -54,6 +61,199 @@ is **measured, never extrapolated**.
 | **converted** | layers actually written as ConvRot INT8 (≤ `K`: skips do not convert) |
 | **impact(l)** | the trajectory divergence caused by quantizing layer `l` alone — §5 |
 | **gate** | the deterministic 25-seed latent-trajectory comparison — §8 |
+| $W\in\mathbb{R}^{N\times K}$ | one Linear's base weight (out-features $N$, in-features $K$) |
+| $x\in\mathbb{R}^{K}$ | that layer's input activation for one token |
+| $g$ | ConvRot group size, a power of 4 with $g\mid K$ (preferred 256) |
+| $H_g\in\mathbb{R}^{g\times g}$ | the normalised regular Hadamard of order $g$ (§2.2) |
+| $\mathcal H=\operatorname{diag}(H_g,\dots,H_g)$ | the block-diagonal rotation over the whole input axis (§2.3) |
+| $W_{\text{rot}}$ | the rotated weight the pack stores |
+| $W_q=Q\,\operatorname{diag}(s)$ | the INT8 reconstruction **in the rotated basis** (§2.6) |
+| $\mu_{\text{rot}}=E[x\mathcal H]$ | per-channel mean of the **rotated** activation (§2.7) |
+
+### 2.2 The Hadamard matrix
+
+`build_hadamard` constructs the regular Hadamard of order $g=4^m$ as the $m$-fold Kronecker power
+of the $4\times4$ seed, divided by $\sqrt g$:
+
+$$
+H_4=\begin{pmatrix}
+ 1& 1& 1&-1\\
+ 1& 1&-1& 1\\
+ 1&-1& 1& 1\\
+-1& 1& 1& 1
+\end{pmatrix},
+\qquad
+H_g=\frac{1}{\sqrt g}\,H_4^{\otimes m},\qquad m=\log_4 g .
+$$
+
+Three properties follow from the construction and the pipeline uses all three:
+
+1. **Symmetry.** $H_4^{\top}=H_4$ and the Kronecker product of symmetric matrices is symmetric, so
+   $H_g^{\top}=H_g$.
+2. **Orthogonality.** Each row of $H_4$ has four $\pm1$ entries; two distinct rows agree in two
+   positions and disagree in two, so their dot product is $0$ and $H_4H_4^{\top}=4I$. The Kronecker
+   product multiplies: $H_gH_g^{\top}=\tfrac1g(H_4H_4^{\top})^{\otimes m}=\tfrac1g(4I)^{\otimes m}=I$.
+3. **Norm preservation.** Every entry is $\pm1/\sqrt g$, so for any $v\in\mathbb R^{g}$,
+   $\lVert vH_g\rVert_2^2=vH_gH_g^{\top}v^{\top}=\lVert v\rVert_2^2$.
+
+`convrot_group_size_for_features(n, 256)` picks $g$ as the largest power-of-4 divisor of $n$ that is
+at most 256 ($256\to64\to16\to4$) and returns `None` when there is none; the `math.log(gs, 4) % 1 == 0`
+check in the loop is what restricts $g$ to powers of four, because only those orders admit the
+Kronecker construction.
+
+### 2.3 The rotation
+
+`rotate_weight` reshapes $W$ to $[N, K/g, g]$ and multiplies each block on the right by $H_g^{\top}$:
+
+$$
+W_{\text{rot}}[n,(j,k)]=\sum_{k'}W[n,(j,k')]\,H_g[k',k],
+\qquad\text{i.e.}\qquad
+\boxed{\,W_{\text{rot}}=W\,\mathcal H^{\top}=W\,\mathcal H\,}
+$$
+
+(the last equality by symmetry). $\mathcal H$ is orthogonal because each block is, so
+$W_{\text{rot}}W_{\text{rot}}^{\top}=W\mathcal H\mathcal H^{\top}W^{\top}=WW^{\top}$: the rotation
+preserves the Gram matrix of the outputs.
+
+For a Conv2d weight $[\,O,I,k_H,k_W\,]$ the code permutes to $[\,O,k_H,k_W,I\,]$, flattens to
+$[\,O\,k_Hk_W,\,I\,]$, applies the same row rotation along $I$, and permutes back
+(`rotate_weight_conv2d`): the rotation acts on the **in-channel** axis, the only axis the GEMM
+contracts.
+
+**Runtime contract.** The layer computes $y=xW^{\top}$. With the weight stored rotated the kernel
+rotates the activation with the same $\mathcal H$:
+
+$$
+(x\mathcal H)\,W_{\text{rot}}^{\top}=(x\mathcal H)(W\mathcal H)^{\top}=x\,\mathcal H\mathcal H^{\top}W^{\top}=xW^{\top}.
+$$
+
+The pair (rotate weight, rotate activation) is the identity in exact arithmetic; every approximation
+in the pipeline is a quantization inside this identity, never the identity itself. Storing a rotated
+weight **without** its activation rotation computes $x\,W_{\text{rot}}^{\top}=x\,\mathcal H\,W^{\top}$,
+a different function of the input (§15, "Un-rotating").
+
+### 2.4 What the rotation does to the weight distribution
+
+For one row $w\in\mathbb R^{g}$ the rotated row has components
+$\tilde w_k=\tfrac{1}{\sqrt g}\sum_{k'}w_{k'}H_g[k',k]$: a sum of $g$ signed entries, so its
+distribution is closer to Gaussian than $w$'s while the energy is unchanged (§2.2). Symmetric INT8
+with step $\Delta=\text{amax}/127$ has per-entry error at most $\Delta/2$, so the **relative** error
+of a row is governed by $\text{amax}_n/\lVert w_n\rVert_2$. Spreading the tail lowers that ratio,
+which is what lets 127 levels carry signal across the whole row. This is the content of
+"outlier elimination": not a smaller error bound, but a bound applied to a distribution that fills
+the range.
+
+### 2.5 The two INT8 packers
+
+`quantize_int8_rowwise` (Linear, scale shape `[out, 1]`):
+
+$$
+\text{amax}_n=\max_k\lvert W_{\text{rot}}[n,k]\rvert\ \ (\text{floor }10^{-30}),\qquad
+s_n=\frac{\text{amax}_n}{127},\qquad
+q[n,k]=\operatorname{clip}\!\Bigl(\operatorname{round}\frac{W_{\text{rot}}[n,k]}{s_n},-127,127\Bigr).
+$$
+
+`quantize_int8_channelwise` (Conv2d, scale shape `[out, 1, 1, 1]`) is the same formula with the amax
+reduced over every axis except the output axis and a floor of $10^{-6}$; the function also accepts a
+2-D input and then returns the `[out, 1]` layout, but the pipeline calls it for 4-D only. The floor
+difference is deliberate: a Linear row is short enough that a zero row must not produce a zero scale
+($10^{-30}/127$ keeps the division finite), while the Conv2d path uses the larger floor for the same
+reason on a different reduction shape.
+
+Both packers write $(q, s)$ and the reconstruction is $q\cdot s$ — **in the rotated basis**. The
+error of one entry is at most $s_n/2$, so the per-row error energy is at most $K\,s_n^2/4$.
+
+### 2.6 What the diag injects, exactly
+
+`convrot_int8_quant_error` returns `(q.float() * s.float())` with **no inverse rotation**:
+
+$$
+W_q = Q\,\operatorname{diag}(s) \qquad(\text{rotated basis}).
+$$
+
+The diag copies this tensor into `module.weight.data` and runs the **plain** module, so the perturbed
+layer computes $x\,W_q^{\top}$ while the deployed layer computes $(x\mathcal H)\,W_q^{\top}$ (§2.3).
+The injected layer therefore differs from the shipped layer by exactly one activation rotation, and
+the measured $\varepsilon$ is the error of the **stored weight** against the **unrotated base
+weight**, evaluated through an unrotated activation. The guide states this as the design choice: the
+object injected is the object the file contains. The consequence for reading the ranking is in §5.3:
+the number is a consistent, reproducible proxy for the layer's sensitivity to its stored quantization
+error, not the deployed layer's output difference. The companion theory guide treats the
+general question of basis choice.
+
+For a Linear the packer is rowwise and the scale `[out, 1]`; for a Conv2d the packer is channelwise
+and the scale `[out, 1, 1, 1]`. Layers whose $K$ has no power-of-4 divisor return `None` and are
+skipped (`SKIP (no group)`).
+
+### 2.7 The rotated-bias correction
+
+The layer computes $y=(x\mathcal H)W_{\text{rot}}^{\top}+b$. With the quantized weight
+$W_q=W_{\text{rot}}+\varepsilon_{\text{rot}}$ the layer computes
+
+$$
+\hat y=(x\mathcal H)(W_{\text{rot}}+\varepsilon_{\text{rot}})^{\top}+b
+=y+(x\mathcal H)\,\varepsilon_{\text{rot}}^{\top}.
+$$
+
+The error term's expectation over the activation distribution is
+$\mu_{\text{rot}}^{\top}\varepsilon_{\text{rot}}^{\top}$ with $\mu_{\text{rot}}=E[x\mathcal H]$ — a
+constant vector, i.e. a bias. Subtracting it leaves the zero-mean fluctuation
+$((x\mathcal H)-\mu_{\text{rot}})\varepsilon_{\text{rot}}^{\top}$. This is Card 1 in the rotated
+basis:
+
+$$
+\boxed{\;\delta=\varepsilon_{\text{rot}}\,\mu_{\text{rot}}=(W_q-W_{\text{rot}})\,E[x\mathcal H],
+\qquad b\leftarrow b-\delta.\;}
+$$
+
+`compute_bias_delta_rotated` is the formula verbatim (`err @ mu` for a Linear,
+`(err * mu.view(1,-1,1,1)).sum(dim=(1,2,3))` for a Conv2d), and `collect_rotated_act_means` measures
+$\mu_{\text{rot}}$ with a forward **pre-hook** that applies the layer's own rotation to the incoming
+activation (`x @ H`, group size of that layer) and averages over every axis except the channel
+axis:
+
+$$
+\mu_{\text{rot}}=\frac{1}{n_{\text{calls}}}\sum_{\text{calls}}\ \frac{1}{\prod_{d<D-1}n_d}\sum_{\text{leading indices}}(x\mathcal H),
+$$
+
+an unweighted mean over forwards (`acc[name] += m; count[name] += 1; means = acc / count`). The
+correction is consistent because error and mean are both in the rotated basis: contracting
+$\varepsilon_{\text{rot}}$ with the **unrotated** mean would pair a rotated matrix with an
+unrotated vector and compute a different inner product.
+
+### 2.8 The V3.1 statistics
+
+The selector's `DualMonitor.update` records, per layer, four running means over calibration forwards
+(recurrence $\bar v\leftarrow(\bar v\,C+v_{\text{cur}})/(C+1)$, $C\leftarrow C+1$):
+
+| Quantity | Code | Formula |
+|---|---|---|
+| output sensitivity | `get_sensitivity` | $\operatorname{Var}(y)=E[y^2]-E[y]^2$ |
+| channel importance | `channel_importance` | $E[\lvert x\rvert]$ per input channel |
+| signed input mean | `channel_act_mean` | $E[x]$ per input channel |
+| input second moment | `channel_act_sq_mean` | $E[x^2]$ per input channel |
+
+The output moments are clamped to $\pm65504$ before accumulation and a non-finite pair is skipped, so
+one divergent forward cannot poison the statistics. The FP16-protection score is then
+`_measure_v4_mse_absmax_int8`: the V4 weighted-histogram optimizer's `estimated_mse` evaluated **at
+the natural INT8 pack point (absmax)** with `search_range=(1.0, 1.0)` — the score ranks damage, it
+does not choose a pack scale. The budget that caps the protected set is counted in
+`_fp16_extra_bytes_vs_int8 = weight.numel()`: **one byte per weight element**, the INT8 footprint a
+layer would cost if converted, so "300 MiB" is 300·2²⁰ elements.
+
+### 2.9 Size identity
+
+A converted layer stores $NK$ bytes of int8 plus $4N$ bytes of float32 scale; keeping it at FP16
+costs $2NK$ bytes. The saving of one converted Linear is therefore
+
+$$
+\text{saving}(N,K)=2NK-(NK+4N)=NK-4N ,
+$$
+
+i.e. about one byte per weight, which is the "≈3.1 MB per layer" of §7.5 for the average SDXL layer.
+A Conv2d stores the same with $N=O$ output channels and $K=I\,k_Hk_W$.
+
+---
 
 ## 3. Why a trajectory criterion on top of the static predicate
 
@@ -131,15 +331,16 @@ exact equality against `_BOUNDARY_EXACT` and with `startswith` against `_BOUNDAR
 ### 5.1 The injection kernel
 
 The injected value is the **reconstruction the production kernel would produce** for that layer:
-`quantize → dequantize` in the rotated space, **without an inverse rotation**. This is the object the
-shipped file contains, so the measured error is the real on-device error, not a proxy.
+`quantize → dequantize` in the rotated space, **without an inverse rotation** (§2.6). This is the object
+the shipped file contains, so the measured error is the real on-device error of the stored weight, not
+a proxy for a different packing.
 
 ```
 Linear 2D :  w_rot = w @ Hᵀ                       (group-wise, group = gs)
              q, s  = per-output-channel INT8      rowwise  scale [out, 1]
 Conv2d 4D :  w_rot = rotate along in_channels     (permute → flat 2D rotate → permute back)
              q, s  = per-output-channel INT8      channelwise scale [out, 1, 1, 1]
-injected  =  q · s                                # Ŵ_rot ; NO un-rotation
+injected  =  q · s                                # W_q, rotated ; NO un-rotation
 ```
 
 * `H` = normalized regular Hadamard matrix of size `gs` (`build_hadamard`: `kron` of the 4×4 base,
@@ -179,14 +380,24 @@ comfy_sample.sample(patcher, noise, steps, cfg, sampler, scheduler,
 
 ### 5.3 The impact value
 
-```
-impact(l) = (1/T) · Σ_t  ‖x_t(l) − x_ref_t‖²_F / ‖x_ref_t‖²_F
-```
+$$
+\text{impact}(l)=\frac{1}{T}\sum_{t=1}^{T}\frac{\lVert x_t(l)-x_{\text{ref},t}\rVert_F^2}{\lVert x_{\text{ref},t}\rVert_F^2},
+\qquad
+\texttt{rel\_mse}(a,b)=\frac{\sum_i(a_i-b_i)^2}{\sum_i b_i^2},
+$$
 
-`rel_mse` is scale-invariant; the injection writes `module.weight.data` directly and is **restored in a
+computed by `rel_mse` on the flattened latents and averaged over the recorded steps with
+`imp = sum(rel_mse(x_t[i], x_ref[i]) for i in range(len(x_ref))) / len(x_ref)`. `rel_mse` is
+scale-invariant; the injection writes `module.weight.data` directly and is **restored in a
 `finally` block** after every measurement, so each layer is measured against the same pristine
-trajectory and the values are independent of the other layers' measurement state. A layer whose
-measurement raises is recorded as `NaN` (the converter drops `NaN` entries when ranking).
+trajectory and the values are independent of the other layers' measurement state.
+
+**What the number is.** With the injection of §2.6 the perturbed layer computes $xW_q^{\top}$ and
+the pristine layer $xW^{\top}$, so $\text{impact}(l)$ is the trajectory drift caused by replacing the
+stored weight's error $\varepsilon=W_q-W$ through an unrotated activation. It is a consistent,
+reproducible ranking signal for "how much does this layer's stored quantization move the sampler";
+it is not the deployed layer's output difference, which carries the additional activation rotation
+of §2.3. The ranking is used only to order layers; the gate (§10) measures the deployed pack.
 
 ### 5.4 `--steps` is part of the ranking contract
 
@@ -209,16 +420,34 @@ weights and scales are **byte-identical** across machines.
 
 ```json
 { "x_ref_norm": <float>,      // ‖x_ref‖²_F of the last step (denominator reference)
-  "steps": <int>, "seed": <int>, "cfg": <float>,
+  "steps": <int>, "seeds": [<int>, ...], "cfg": <float>,
   "sampler": "<name>", "scheduler": "<name>",
   "base": "<absolute path of the measured checkpoint>",
+  "impact_stats": { "<module.name>": { "mean": <float>, "std": <float>, "max": <float>,
+                                       "p95": <float>, "n_seeds": <int>, "per_seed": [<float>, ...],
+                                       "rank_per_seed": { "<seed>": <int> } } },
+  "impacts_per_seed": { "<module.name>": [<float>, ...] },
+  "seed_rank_correlation": { "pairs": [ { "a": <int>, "b": <int>, "rho": <float|null>, "n_layers": <int> } ],
+                             "rho_min": <float|null>, "rho_mean": <float|null> },
   "impacts": { "<module.name>": <relative MSE>, ... } }
 ```
 
-Keys are `named_modules()` names **without** the `model.` prefix (i.e. `diffusion_model.*`). Ascending
-order = safest to convert. Progress prints every `--progress-every` layers (default 25:
-`[25/715] ...`); the first line can take minutes (checkpoint load + CLIP conditioning + pristine
-trajectory).
+* `impacts[k]` is the **mean** over the seeds measured for that layer
+  (`mu = sum(vals) / len(vals)`); `impact_stats` adds the population standard deviation
+  (`var = Σ(v−mu)²/n`), the maximum, the p95 (`sorted[round(0.95·(n−1))]`), the per-seed list and the
+  per-seed rank.
+* `seed_rank_correlation` records the Spearman ρ of the per-layer impact vectors between every pair of
+  seeds (`rho_min`, `rho_mean`): a low ρ means the ranking is seed-sensitive and a single-seed ranking
+  should not be trusted at the `K` boundary.
+* `x_ref_norm` is `‖x_ref,last‖²_F` — the denominator reference for the last step.
+* Keys are `named_modules()` names **without** the `model.` prefix (i.e. `diffusion_model.*`). Ascending
+  order = safest to convert. Progress prints every `--progress-every` layers (default 25:
+  `[25/715] ...`); the first line can take minutes (checkpoint load + CLIP conditioning + pristine
+  trajectory).
+* A layer whose measurement raises is recorded as `NaN` and is **excluded** from `impacts_per_seed`
+  (`if math.isfinite(imp)`), so it does not appear in `impacts` at all; the converter additionally
+  drops any `NaN` value it finds (`math.isnan(v) → continue`). Either way a failed measurement can
+  never enter the conversion set.
 
 ### 5.6 CLI
 
@@ -228,7 +457,7 @@ trajectory).
 | `out` (positional) | `<repo>/impact/impact_<base-stem>.json` | Output impact JSON path; a bare filename is placed in `<repo>/impact/` |
 | `--comfy_path` | *(required)* | ComfyUI-master root |
 | `--steps` | `25` | Trajectory denoising steps |
-| `--seed` | `42` | Trajectory seed |
+| `--seed` | `42` | Trajectory seed (comma-separated for several) |
 | `--width` | `1024` | Image width |
 | `--height` | `1024` | Image height |
 | `--prompt` | `"masterpiece, best quality, 1girl, solo, standing, simple background"` | Positive prompt |
@@ -272,8 +501,8 @@ the protection list from the pack it writes.
   "protected_payload_mib": 294.84 }        // Σ(numel of protected weights) / 2^20
 ```
 
-The payload is the selector's own accounting unit: **1 byte per weight element** (the INT8 footprint
-the layer would cost if converted). Reference checkpoint: 73 non-boundary protected layers,
+The payload is the selector's own accounting unit: **1 byte per weight element** (§2.8, the INT8
+footprint the layer would cost if converted). Reference checkpoint: 73 non-boundary protected layers,
 **294.84 MiB ≤ 300 MiB**, i.e. the budget was respected.
 
 ### 6.1 How the predicate enters the diag pool
@@ -322,13 +551,22 @@ same `plan`.
 
 ### 7.3 Rotation and quantization (identical kernel to diag)
 
+$$
+W_{\text{rot}}=W\mathcal H^{\top},\qquad
+(q,s)=\begin{cases}
+\texttt{quantize\_int8\_rowwise}(W_{\text{rot}}) & \text{Linear}\\[2pt]
+\texttt{quantize\_int8\_channelwise}(W_{\text{rot}}) & \text{Conv2d}
+\end{cases}
+$$
+
 ```
-W_rot = rotate(W)            2D: w @ Hᵀ (group-wise)   4D: rotate along in_channels
-q, s  = per-output-channel INT8 of W_rot   (rowwise [out,1] / channelwise [out,1,1,1])
-stored: q (rotated), s
+stored: q (rotated), s          # weight_scale [out,1] / [out,1,1,1]
 ```
 
-No inverse rotation is applied — the runtime rotates the activation online.
+No inverse rotation is applied — the runtime rotates the activation online (§2.3). The rotation is
+performed in float32 (`wf = w.float()`, `h` built in float32) and the code `(q, s)` is the same pair
+the diag injects, so the converter and the measurer disagree only in what they do with it (store vs.
+inject).
 
 ### 7.4 On-disk format of a converted layer
 
@@ -357,10 +595,11 @@ because skips make them differ.
 ### 7.5 Size
 
 Reference checkpoint: base **6.94 GB** (decimal) / 6.46 GiB. A converted layer drops roughly
-**3.1 MB** on average (a 2D/4D weight goes from 2 bytes/element to 1 byte/element plus a per-channel
-f32 scale). Measured before the embedded VAE was removed (v2.3.7): `K = 670` → **4,875,339,410 B
+**3.1 MB** on average — §2.9's $NK-4N$ bytes for a Linear, one byte per weight element. Measured
+before the embedded VAE was removed (v2.3.7): `K = 670` → **4,875,339,410 B
 (4.88 GB / 4.54 GiB)**. The pack is now about **0.16 GB** smaller than that (the embedded VAE is no
-longer written); measured after the change: `K = 597` → **4,923,161,506 B (4.92 GB / 4.59 GiB)**.
+longer written: `first_stage_model.*` is deleted before `save_file`); measured after the change:
+`K = 597` → **4,923,161,506 B (4.92 GB / 4.59 GiB)**.
 Because `K` counts layers and not bytes, two artifacts with the same `K` can differ in size — the
 size difference is exactly the difference in the *identity* of the converted layers.
 
@@ -387,11 +626,13 @@ size difference is exactly the difference in the *identity* of the converted lay
 
 ConvRot INT8 quantizes the **rotated** weight and the runtime rotates the activation online, so the
 systematic output shift of a converted layer is the quantization error contracted with the mean rotated
-activation:
+activation (§2.7):
 
-```
-delta[o] = Σ_j  (Ŵ_rot − W_rot)[o, j] · E[x_rot][j]        →  applied as  bias ← bias − delta
-```
+$$
+\delta[o]=\sum_j(\,W_q-W_{\text{rot}}\,)[o,j]\;E[x_{\text{rot}}][j]
+\qquad\longrightarrow\qquad
+\text{bias}\leftarrow\text{bias}-\delta .
+$$
 
 Collection (`collect_rotated_act_means`):
 
@@ -468,6 +709,12 @@ The list is overridable with `--seeds` (comma-separated).
 ### 10.3 Bifurcation detection
 
 Bifurcation is detected by the **maximum single-step cosine drop**:
+
+$$
+c_t=\cos\bigl(x_t^{\text{int8}},\,x_t^{\text{fp16}}\bigr),\qquad
+\text{max\_drop}=\max_{t}\bigl(c_{t-1}-c_t\bigr),\qquad
+\text{bifurcated}\iff\text{max\_drop}>0.05 .
+$$
 
 ```python
 BIFURC_DROP = 0.05
@@ -560,8 +807,8 @@ checkpoint, candidate set, `K`, ranking conditions or bias-correction setting. P
 | Predicate | `build_protect_list_sdxl.main` → `run_v31` (importlib → `quantize_sdxl_hswq_v3.1.main`); `matmul_modules`; `converted_layers` |
 | Kernel | `build_hadamard`, `rotate_weight`, `rotate_weight_conv2d`, `quantize_int8_rowwise`, `quantize_int8_channelwise`, `convrot_int8_quant_error` |
 | Trajectory | `build_conditioning`, `make_latent`, `run_trajectory` (`comfy.sample.prepare_noise` / `comfy.sample.sample`) |
-| Rank (diag) | `rel_mse`; per-layer inject / restore loop; JSON payload |
-| Convert | `parse_args` → rank → `module_to_sd_key` → plan → rotate + per-channel INT8 → `_encode_comfy_quant` → `save_file` |
+| Rank (diag) | `rel_mse`; per-layer inject / restore loop; `_rank_average`; `_spearman`; `_p95`; JSON payload |
+| Convert | `parse_args` → rank → `module_to_sd_key` → plan → rotate + INT8 → `_encode_comfy_quant` → `save_file` |
 | Bias (opt.) | `collect_rotated_act_means` (pre-hooks, `rotate_activation_lastdim` / `rotate_activation_nchw`), `compute_bias_delta_rotated` |
 | Gate | `benchmark/sdxl_int8_traj_compare.py` |
 
@@ -569,18 +816,23 @@ checkpoint, candidate set, `K`, ranking conditions or bias-correction setting. P
 
 | Symbol | Code / meaning |
 |---|---|
-| `relMSE(a,b)` | `rel_mse` — `‖a−b‖²_F / ‖b‖²_F` |
-| `H` | `build_hadamard(size)` — normalized regular Hadamard (power of 4), `kron(h4) / √size` |
-| `W_rot = W·Hᵀ` | `rotate_weight` (2D) / `rotate_weight_conv2d` (4D, in-channel) |
-| `q, s` | `quantize_int8_rowwise` (`[out,1]`) / `quantize_int8_channelwise` (`[out,1,1,1]`) |
-| `Ŵ_rot = q·s` | `convrot_int8_quant_error` (diag injection) |
+| $H_g=\tfrac{1}{\sqrt g}H_4^{\otimes\log_4 g}$ | `build_hadamard(size)` — normalized regular Hadamard (power of 4), `kron(h4) / √size`; symmetric, orthogonal, norm-preserving (§2.2) |
+| $W_{\text{rot}}=W\mathcal H^{\top}$ | `rotate_weight` (2D) / `rotate_weight_conv2d` (4D, in-channel) (§2.3) |
+| $(x\mathcal H)W_{\text{rot}}^{\top}=xW^{\top}$ | the runtime contract: the weight/activation rotation pair is the identity (§2.3) |
+| $s_n=\text{amax}_n/127$, $q=\text{round}(W_{\text{rot}}/s_n)$ | `quantize_int8_rowwise` (`[out,1]`, floor 1e-30) / `quantize_int8_channelwise` (`[out,1,1,1]`, floor 1e-6) (§2.5) |
+| $W_q=q\cdot s$ | `convrot_int8_quant_error` (diag injection, rotated, no un-rotation) (§2.6) |
 | `gs` | `convrot_group_size_for_features(in_dim, 256)` — largest power-of-4 divisor ≤ 256 |
-| `impact(l)` | mean over steps of `rel_mse(x_t, x_ref)` |
-| `E[x_rot]` | `collect_rotated_act_means` — forward pre-hook, per-in-channel mean of the rotated activation |
-| `δb` | `compute_bias_delta_rotated` — `err_rot @ μ_rot` (2D) / `Σ_{H,W} err_rot · μ_rot` (4D); applied as `−δb` on `.bias` |
+| $\text{impact}(l)=\tfrac1T\sum_t\text{rel\_mse}(x_t,x_{\text{ref},t})$ | `rel_mse` — `‖a−b‖²_F / ‖b‖²_F`, averaged over steps (§5.3) |
+| $\mu_{\text{rot}}=E[x\mathcal H]$ | `collect_rotated_act_means` — forward pre-hook, per-in-channel mean of the rotated activation, unweighted over forwards (§2.7) |
+| $\delta=\varepsilon_{\text{rot}}\mu_{\text{rot}}$ | `compute_bias_delta_rotated` — `err_rot @ mu_rot` (2D) / `Σ_{H,W} err_rot · mu_rot` (4D); applied as `−δ` on `.bias` (§2.7, §8) |
+| $\operatorname{Var}(y)=E[y^2]-E[y]^2$ | `DualMonitor.get_sensitivity` — the selector's output sensitivity (§2.8) |
+| `estimated_mse @ absmax` | `_measure_v4_mse_absmax_int8` — the V4 damage score that ranks FP16 protection; no pack-scale search (§2.8) |
+| `numel` bytes | `_fp16_extra_bytes_vs_int8` — the 300 MiB budget's unit, 1 B per weight element (§2.8) |
+| $\text{saving}(N,K)=NK-4N$ | one converted Linear: $2NK-(NK+4N)$ (§2.9) |
 | pool | `pack._quantization_metadata.layers ∩ candidates` |
 | protected | `matmul_modules(base) − converted_layers(pack)` (bare names) |
-| gate | `benchmark/sdxl_int8_traj_compare.py` — per-step cosine; bifurcated if `max-step-drop > 0.05` |
+| $\text{max\_drop}=\max_t(c_{t-1}-c_t)>0.05$ | `sdxl_int8_traj_compare.py` — bifurcation test (§10.3) |
+| gate | mean final-cosine ≥ 0.95 **and** 0/25 bifurcated (§10.5) |
 
 ## 15. Forbidden mistakes
 
@@ -591,8 +843,9 @@ checkpoint, candidate set, `K`, ranking conditions or bias-correction setting. P
 | Expecting two runs on different machines to be byte-identical | The trajectory diverges numerically across GPUs/backends; only the conversion is machine-independent once the layer set is fixed |
 | Using a hand-rolled `σ ∈ [0,1]` Euler loop for SDXL | That is a flow-matching schedule; it bypasses `model_sampling` / `calculate_input` and does not match the production trajectory. Use the production sampler |
 | Mapping module names as `model.diffusion_model.*` when the model exposes `diffusion_model.*` | Hooks silently never fire (calibration collects nothing → `no_act > 0` → the artifact is byte-equivalent to the uncorrected one) |
-| Un-rotating the weight before injection or before writing | The shipped artifact stores **rotated** weights and the runtime rotates the activation online; an inverse rotation models a different layer |
-| Treating `K` as a byte budget | `K` counts ranked entries; skips and the layers' individual sizes decide the file size |
+| Un-rotating the weight before injection or before writing | The shipped artifact stores **rotated** weights and the runtime rotates the activation online; an inverse rotation models a different layer (§2.3, §2.6) |
+| Contracting the error with the **unrotated** activation mean | Error and mean must share a basis: $E[(x\mathcal H)\varepsilon_{\text{rot}}^{\top}]=\mu_{\text{rot}}^{\top}\varepsilon_{\text{rot}}^{\top}$ pairs a rotated matrix with a rotated vector; the unrotated mean computes a different inner product (§2.7) |
+| Treating `K` as a byte budget | `K` counts ranked entries; skips and the layers' individual sizes decide the file size (§2.9) |
 | Reusing a stale V3.1 pack | With `--artifact v31` an existing pack at the expected path is reused automatically; a stale pack silently defines the pool. Delete it to re-run the selector |
 | Decoding images and reporting SSIM as the gate | The gate is the latent trajectory comparison; SSIM hides bifurcation |
 | Reporting a size or score that was not measured, or that belongs to a different candidate set | Rankings, sizes and scores are checkpoint- and condition-specific |
