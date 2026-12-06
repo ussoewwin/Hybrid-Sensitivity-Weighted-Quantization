@@ -202,6 +202,7 @@ File size is reduced by about **29-40%** vs FP16 while keeping best quality per 
 - **Krea2 (ConvRot INT8):** [trajectory (25 seeds)](benchmark%20result/benchmark_krea2_int8.md)
 - **Z Image (Hybrid NVFP4):** [trajectory (20 seeds)](benchmark%20result/benchmark_zi_nvfp4.md)
 - **Flux1 (Hybrid ConvRot W4A8):** [trajectory (25 seeds)](benchmark%20result/benchmark_flux1_w4a8.md)
+- **Qwen Image Edit (Hybrid ConvRot W4A8):** [trajectory (25 seeds)](benchmark%20result/benchmark_qwen_image_w4a8.md)
 
 ---
 
