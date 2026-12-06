@@ -1,6 +1,6 @@
 # Reverse-Method Hybrid ConvRot W4A8 (Qwen Image Edit) — Technical Guide
 
-**Document version:** 1.0
+**Document version:** 1.1
 **Date:** 2026-12-06
 **Scope:** the Qwen Image Edit hybrid ConvRot W4A8 pipeline, as implemented by:
 
@@ -26,9 +26,11 @@ and the operating procedure is
 
 **What this document contains and what it does not.** Every structural number below
 (tensor counts, layer counts, shapes, sizes, calibration counts, key deltas) was measured on the
-reference checkpoint in this repository's working environment and is stated as such. **No
-fidelity result exists for this pipeline yet**: no 25-seed gate has been run on a Qwen Image Edit
-hybrid pack, so §10 records the measurements that were taken and states the gate result as
+reference checkpoint in this repository's working environment and is stated as such. Every
+formula in §2, §5, §6 and §7 is taken line by line from the scripts named in the table above —
+the code is the definition, and this document derives what the code computes. **No fidelity
+result exists for this pipeline yet**: no 25-seed gate has been run on a Qwen Image Edit hybrid
+pack, so §10 records the measurements that were taken and states the gate result as
 **not measured** rather than carrying a number over from another model.
 
 ---
@@ -50,26 +52,196 @@ pack sidecars, so the file loads in **Load Diffusion Model** / **UNetLoader**. M
 reference checkpoint: the bfloat16 DiT is **40,861,031,560 bytes (38.05 GiB)** with **1,934
 tensors**; the INT8 pack is **20,458,757,737 bytes** with **846 ConvRot layers** (845 at
 `convrot_groupsize` 256, `img_in` at 64 because its $K$ is 64); **840** of them are W4A8
-eligible; a one-layer conversion (`K = 1`) produced a pack of **20.454629273 GB (decimal)** whose
+eligible; a one-layer conversion ($K = 1$) produced a pack of **20.454629273 GB (decimal)** whose
 metadata still lists all 846 layers with exactly one re-stamped as `asym_w4a8_int8`.
 
 ---
 
-## 2. Notation & Definitions
+## 2. Mathematical foundations
 
-| Term | Definition / Meaning |
+This section fixes the notation and derives every object the pipeline computes. All matrices act
+on one row of the weight at a time; the formulas are per layer and the layer index is dropped.
+
+### 2.1 Notation
+
+| Symbol | Meaning |
 |---|---|
-| **candidate layer** | A ConvRot-eligible 2-D Linear of the Qwen Image Edit DiT. When a pack is given as the artifact source, the set is that pack's `_quantization_metadata.layers` — read from the artifact, not guessed from module names; without an artifact it is every eligible Linear of the base that is not a boundary module. |
-| **per-step latent $x_t$** | The latent recorded at denoising step $t$ by the sampler callback; the last one is what the VAE would decode. |
-| **pristine run $x_{\text{ref}}$** | The trajectory run of the **unquantized bfloat16 base**. The INT8 pack is the *build* input; the measurement's zero point is the base model. |
-| **perturbed run $x_t(l)$** | The trajectory run where candidate $l$'s base weight is replaced by its ConvRot INT8 reconstruction in the original basis, every other layer left at base precision. |
-| **trajectory impact $\text{impact}(l)$** | $\dfrac{1}{T}\sum_{t=1}^{T}\dfrac{\lVert x_t(l) - x_{\text{ref},t}\rVert_F^2}{\lVert x_{\text{ref},t}\rVert_F^2}$ — one scalar per candidate layer, the mean over the recorded steps. |
-| **reverse order** | Candidates sorted **ascending** by $\text{impact}(l)$; the builder takes the first $K$ as conversion candidates (boundary modules inside them are then skipped, §4). |
-| **$K$** | How many lowest-impact layers become W4A8. A per-checkpoint search value, not a method constant. |
-| **boundary layer** | A module excluded from the **W4A8** conversion regardless of its rank: `img_in`, `txt_in`, `time_text_embed`, `norm_out`, `proj_out`, `txt_norm`, and anything containing `norm` (§4, item 2). |
-| **native W4A8** | Every eligible 2-D Linear converted to `asym_w4a8_int8` with no protected layers beyond the fixed structure blacklist — the comparison baseline. "native" is used repo-wide in the sense of plain compression without hswq. |
-| **W4A8** | `asym_w4a8_int8`: 4-bit codes with a per-group (16) scale, a per-out-channel scale and a 16-entry Lloyd-Max codebook, applied to the weight rotated for ConvRot group size 256. |
-| **gate** | Deterministic 25-seed latent-trajectory comparison: mean final cosine $\ge 0.95$ **and** 0/25 bifurcated. |
+| $W \in \mathbb{R}^{N\times K}$ | one Linear's base weight (out-features $N$, in-features $K$) |
+| $x \in \mathbb{R}^{K}$ | that layer's input activation for one token |
+| $g$ | ConvRot group size, a power of 4 with $g \mid K$ (the pipeline's preferred value is 256) |
+| $n_g = K/g$ | number of groups along the input axis |
+| $H_g \in \mathbb{R}^{g\times g}$ | the normalised regular Hadamard of order $g$ (§2.2) |
+| $G$ | W4A8 quant group size (16) |
+| $n_G = K/G$ | number of W4A8 groups along the input axis |
+| $W_q,\ \hat W$ | the INT8 reconstruction and the W4A8 reconstruction of $W$ |
+| $\varepsilon_I = W_q - W$, $\varepsilon_4 = \hat W - W$ | the two quantization errors |
+| $\mu = E[x]$ | per-input-channel activation mean (Card 1) |
+
+### 2.2 The Hadamard matrix and its three properties
+
+`build_hadamard` constructs the regular Hadamard of order $g = 4^m$ as the $m$-fold Kronecker
+power of the $4\times4$ seed, divided by $\sqrt{g}$:
+
+$$
+H_4=\begin{pmatrix}
+ 1& 1& 1&-1\\
+ 1& 1&-1& 1\\
+ 1&-1& 1& 1\\
+-1& 1& 1& 1
+\end{pmatrix},
+\qquad
+H_g=\frac{1}{\sqrt g}\,\underbrace{H_4\otimes H_4\otimes\cdots\otimes H_4}_{m=\log_4 g}.
+$$
+
+Three properties follow from the construction and are what the whole pipeline rests on:
+
+1. **Symmetry.** $H_4^{\top}=H_4$, and the Kronecker product of symmetric matrices is symmetric,
+   so $H_g^{\top}=H_g$.
+2. **Orthogonality.** $H_4H_4^{\top}=4I$ (each row has four $\pm1$ entries and any two distinct
+   rows agree in two positions and disagree in two, so their dot product is $0$). The Kronecker
+   product multiplies: $H_gH_g^{\top}=\frac{1}{g}\,(H_4H_4^{\top})^{\otimes m}=\frac{1}{g}(4I)^{\otimes m}=I$.
+3. **Involution.** From (1) and (2), $H_g^{-1}=H_g^{\top}=H_g$, so applying $H_g$ twice is the
+   identity. This is why the builder can un-rotate with the **same** matrix that rotated
+   (`_unrotate` calls `_hadamard(group_size)` and multiplies on the right; the docstring states
+   `H symmetric normalized -> H^-1 = H`).
+
+Because the entries are $\pm 1/\sqrt g$, the map $v\mapsto vH_g$ preserves the Euclidean norm:
+$\lVert vH_g\rVert_2=\lVert v\rVert_2$. That is the entire reason ConvRot is "free" in energy:
+the rotation moves outliers across channels without changing the vector's length.
+
+### 2.3 The group-wise rotation and its block-diagonal form
+
+`rotate_weight` reshapes $W$ to $[N, n_g, g]$ and multiplies each $g$-block on the right by
+$H_g^{\top}$:
+
+$$
+W_{\text{rot}}[n,\,(j,k)] \;=\; \sum_{k'=0}^{g-1} W[n,\,(j,k')]\,H_g[k',k],
+\qquad j=0..n_g{-}1,\ k=0..g{-}1.
+$$
+
+Equivalently, with the block-diagonal matrix $\mathcal H=\operatorname{diag}(H_g,\dots,H_g)\in\mathbb{R}^{K\times K}$,
+
+$$
+\boxed{\;W_{\text{rot}}=W\,\mathcal H^{\top}=W\,\mathcal H\;}
+$$
+
+(the last equality is symmetry). $\mathcal H$ is orthogonal because each block is, so
+$W_{\text{rot}}W_{\text{rot}}^{\top}=W\mathcal H\mathcal H^{\top}W^{\top}=WW^{\top}$: the rotation
+preserves the Gram matrix of the outputs, i.e. it is an isometry on the row space.
+
+**Runtime contract.** The layer computes $y = x\,W^{\top}$. With the weight stored rotated the
+kernel rotates the activation with the same $\mathcal H$ before the multiply:
+
+$$
+(x\mathcal H)\,W_{\text{rot}}^{\top} \;=\; (x\mathcal H)\,(W\mathcal H)^{\top} \;=\; x\,\mathcal H\,\mathcal H^{\top}\,W^{\top} \;=\; x\,W^{\top}.
+$$
+
+The two rotations cancel **exactly in exact arithmetic** — the pair (rotate weight, rotate
+activation) computes the same linear map as the original layer. Every approximation in the
+pipeline is a quantization inside this identity, never the identity itself. This is also why
+storing the weight without its matching activation rotation is not "a worse approximation": it
+computes $x\,W_{\text{rot}}^{\top}=x\,\mathcal H\,W^{\top}$, a different function of the input
+(§3.2).
+
+### 2.4 What the rotation does to the weight distribution
+
+For a row $w\in\mathbb{R}^{g}$ of one block, the rotated row is $wH_g$ with components
+$\tilde w_k=\frac{1}{\sqrt g}\sum_{k'} w_{k'}H_g[k',k]$. Each $\tilde w_k$ is a sum of $g$
+signed entries scaled by $1/\sqrt g$, so by the central-limit argument its distribution is closer
+to Gaussian than $w$'s: heavy tails (outlier channels) are spread across the block while the
+energy is unchanged (§2.2). Symmetric INT8 with a per-output-channel scale has step
+$\Delta=\text{amax}_n/127$; the error per entry is bounded by $\Delta/2$, so the **relative**
+error is governed by $\text{amax}_n/\lVert w_n\rVert_2$. Flattening the tail lowers the ratio
+between the maximum and the RMS of a row, which is exactly the quantity that decides how many of
+the 127 levels carry signal. That is the whole content of "outlier elimination": not a smaller
+error bound, but a bound that applies to a distribution that fills the range.
+
+### 2.5 Symmetric INT8 with a per-output-channel scale
+
+`pack_channelwise` (and the diag's `quantize_int8_channelwise`) compute, per output row $n$:
+
+$$
+\text{amax}_n=\max_k\lvert W_{\text{rot}}[n,k]\rvert,\qquad
+s_n=\frac{\text{amax}_n}{127},\qquad
+q[n,k]=\operatorname{clip}\!\left(\operatorname{round}\!\frac{W_{\text{rot}}[n,k]}{s_n},-127,127\right),
+$$
+
+with the floor $\text{amax}_n\ge 10^{-6}$ (`torch.clamp(..., min=1e-6)`), so a zero row gets
+$s_n=10^{-6}/127$ instead of a division by zero. `pack_channelwise` additionally clamps the value
+to $\pm\text{amax}_n$ before dividing; `quantize_int8_channelwise` relies on the outer
+`clamp(-127,127)` for the same effect. The dequantization is the product:
+
+$$
+W_q \;=\; Q\,\operatorname{diag}(s),\qquad Q\in\{-127,\dots,127\}^{N\times K},\ s\in\mathbb{R}^{N}_{>0}.
+$$
+
+The error is $\varepsilon[n,k]=s_n\,(q[n,k]-W_{\text{rot}}[n,k]/s_n)$, so
+$\lvert\varepsilon[n,k]\rvert\le s_n/2$ per entry and the per-row error energy is at most
+$K\,s_n^2/4$. The scale is **per output channel**, which matters for the next two steps: the
+sidecar is `.weight_scale` of shape `[N, 1]`, and the builder reads exactly that pair
+$(Q, s)$.
+
+`pack_tensorwise` is the same with one scalar $s=\text{amax}(W)/127$ over the whole matrix; the
+hybrid does not use it for ConvRot layers (every ConvRot layer is channelwise), but it is the
+fallback for a layer with no eligible group.
+
+### 2.6 The INT8 reconstruction in the original basis
+
+The diag injects `convrot_int8_quant_error`, which rotates, quantizes with §2.5, dequantizes in
+float32 and un-rotates:
+
+$$
+W_q \;=\; \bigl(Q\,\operatorname{diag}(s)\bigr)\,\mathcal H .
+$$
+
+Because $\mathcal H^{-1}=\mathcal H$ (§2.2), this is the exact inverse of the rotation applied to
+the shipped reconstruction: the runtime would compute $x\mathcal H\,(\,Q\operatorname{diag}(s)\,)^{\top}$,
+and substituting $W_q$ into an **unrotated** layer computes $x\,W_q^{\top}=x\,\mathcal H^{\top}(Q\operatorname{diag}(s))^{\top}
+=x\,\mathcal H\,(Q\operatorname{diag}(s))^{\top}$ — the same map. So the injected layer reproduces
+the shipped layer's function up to nothing, and $\varepsilon_I=W_q-W$ is the true ConvRot INT8
+error of that layer, measured in the original basis.
+
+### 2.7 W4A8: what the four bits encode
+
+`ck.quantize_w4a8_int8_weight` is called with `group_size=16`, `convrot_groupsize=256`,
+`symmetric=True`, `scale_dtype=float8_e4m3fn`, `codebook=True`, `bits=4`. It takes the
+**un-rotated** float weight, rotates it internally for group 256 (the same $\mathcal H$ as
+§2.3), and encodes the rotated weight in three nested parts along the input axis:
+
+$$
+\hat W_{\text{rot}}[n,k]\;=\;s^{\text{ch}}_n\;\cdot\;s^{\text{rel}}_{n,\,\lfloor k/G\rfloor}\;\cdot\;c\bigl[\,\mathrm{code}_{n,k}\,\bigr],
+\qquad G=16,\ \mathrm{code}\in\{0,\dots,15\},
+$$
+
+where $c[\cdot]$ is the 16-entry Lloyd-Max codebook (`.weight_codebook`, float32 `[16]`),
+$s^{\text{rel}}$ the per-group relative scale (`.weight_s_rel`, fp8_e4m3, shape `[N, K/16]`) and
+$s^{\text{ch}}_n$ the per-output-channel scale (`.weight_s_channel`, float32 `[N]`). The codes are
+nibble-packed into `.weight` of dtype int8 and shape `[N, K/2]`. The runtime decodes this with
+`AsymW4A8Int8Layout` and multiplies by **INT8 activations** — hence W4A8: 4-bit weights, 8-bit
+activations, no activation-scale calibration (§8).
+
+The hybrid's two formats therefore differ in **where the nonlinearity sits**: INT8 stores one
+uniform grid per output row; W4A8 stores a per-group scale and a **non-uniform** 16-level table
+per row, which is the only way 16 levels can cover a heavy-tailed row without wasting levels on
+the tail.
+
+### 2.8 The size identity
+
+For a layer of shape $N\times K$ the INT8 sidecars are $NK$ bytes of `int8` plus $4N$ bytes of
+float32 scale. The W4A8 sidecars are $NK/2$ bytes of nibbles, $NK/16$ bytes of fp8 group scales,
+$4N$ bytes of channel scale and $16\times4=64$ bytes of codebook. The saving of one converted
+layer is therefore
+
+$$
+\boxed{\;\text{saving}(N,K)=(NK+4N)-\left(\tfrac{NK}{2}+\tfrac{NK}{16}+4N+64\right)
+=\tfrac{7}{16}NK-64\;}
+$$
+
+when the codebook is present, and $\tfrac{7}{16}NK$ when the Lloyd-Max table is not written
+(`if codebook is not None`). For $K=3072$, $N=3072$ (the attention projections on the reference
+checkpoint) that is $\tfrac{7}{16}\cdot 9{,}437{,}184-64=4{,}128{,}640$ bytes per layer — the
+per-layer saving is fixed by the shape, so a $K$-sweep's size axis is a sum over whichever
+layers the ranking selects and is not linear in $K$.
 
 ---
 
@@ -97,15 +269,15 @@ it after the fact.
 A 4-bit target needs the intermediate dequantized float to be as close as possible to the value
 the runtime will reconstruct. The INT8 pack already carries the rotation in its stamps
 (`convrot`, `convrot_groupsize`), so the builder can dequantize in the rotated domain, un-rotate
-once to the physical basis, and hand that float to the W4A8 quantizer, which stores it rotated
-again with `convrot_groupsize: 256` for the same group size. Starting from the bfloat16 base
-instead would require re-deriving the rotation for every layer and re-validating the group size —
-the same arithmetic, but with one more place for the rotation domain to disagree with the runtime.
-A domain mismatch is not a degraded approximation — it is a **different operation**: the weight is
-stored rotated (`convrot_groupsize: 256`) and the runtime rotates the activation for the same
-group size, so the GEMM assumes both sides are in the rotated basis. Feed it a weight outside
-that basis and the multiply computes a different function of the input; the trajectory numbers
-then describe another model, not a quantization error.
+once to the physical basis (§2.3), and hand that float to the W4A8 quantizer, which stores it
+rotated again with `convrot_groupsize: 256` for the same group size. Starting from the bfloat16
+base instead would require re-deriving the rotation for every layer and re-validating the group
+size — the same arithmetic, but with one more place for the rotation domain to disagree with the
+runtime. A domain mismatch is not a degraded approximation — it is a **different operation**: the
+weight is stored rotated and the runtime rotates the activation for the same group size, so the
+GEMM assumes both sides are in the rotated basis. Feed it a weight outside that basis and the
+multiply computes $x\,\mathcal H\,W^{\top}$ instead of $x\,W^{\top}$ (§2.3); the trajectory
+numbers then describe another model, not a quantization error.
 
 ### 3.3 Why not "protect the important layers"
 
@@ -220,13 +392,18 @@ def convrot_int8_quant_error(w: torch.Tensor, group_size: int = 256) -> torch.Te
     return _unrotate(dq_rot, gs)
 ```
 
+This is §2.3 → §2.5 → §2.6 in five lines: rotate with $H_g$, quantize per output channel,
+dequantize in float32 (`q.float() * s.float()`), un-rotate with the same $H_g$. The float32
+dequantization is part of the definition: dequantizing in bfloat16 would add a rounding error
+that belongs to neither the INT8 nor the W4A8 step, and the measured ranking would carry it.
+
 The measurement must inject the layer the pack actually ships. The deployed pack stores the
 weight rotated and the kernel rotates the activation online, so the layer's effective weight is
-`dequant_rotated @ H`, which is `W` up to the INT8 reconstruction error. Injecting that
-equivalent weight into the plain base module reproduces exactly the layer the pack ships, and
-`ε = W_q − W` is the true ConvRot INT8 error of that layer. The same argument is measured on a
-synthetic weight in the Flux1 counterpart of this guide (`cos(W_q, W) = 0.999973` with the
-un-rotation and `0.072427` without it); injecting the rotated tensor measures a **basis
+$W_q$ of §2.6, which is $W$ up to the INT8 reconstruction error. Injecting that equivalent weight
+into the plain base module reproduces exactly the layer the pack ships, and
+$\varepsilon_I = W_q − W$ is the true ConvRot INT8 error of that layer. The same argument is
+measured on a synthetic weight in the Flux1 counterpart of this guide (`cos(W_q, W) = 0.999973`
+with the un-rotation and `0.072427` without it); injecting the rotated tensor measures a **basis
 mismatch**, not the quantization, and the ranking it produces is not a ranking of quantization
 error.
 
@@ -258,7 +435,7 @@ def run_trajectory(patcher, positive, negative, latent0, *, seed, steps, cfg, sa
 ```
 
 - **Same seed, same noise.** `prepare_noise` is seeded per run, so two runs that use the same
-  seed start from identical `x_0` bit-for-bit, which is what makes a per-layer difference
+  seed start from identical $x_0$ bit-for-bit, which is what makes a per-layer difference
   meaningful.
 - **Real conditioning, not a synthetic tensor.** Qwen Image Edit needs **one** text encoder, and
   the pipeline loads it with the auto-detected CLIP type on **CPU** (`load_device`, `offload_device`,
@@ -364,7 +541,7 @@ boundary layers (`n_skip_boundary`), layers without the ConvRot INT8 group-256 s
 $K = 1$: `ranked layers available: 1`, `converted 1 layers to W4A8 (skipped boundary=0,
 non-256-group=0)`.
 
-### 6.2 Conversion of one layer
+### 6.2 Conversion of one layer, step by step
 
 ```python
 q = sd[wk]            # I8 rotated
@@ -383,22 +560,31 @@ qdata, s_rel, s_channel, _correction, codebook = ck.quantize_w4a8_int8_weight(
 )
 ```
 
-- The two constants are fixed in the module header: `_QUANT_GROUP_SIZE = 16` (the W4A8 group,
-  the size `comfy_kitchen`'s CUDA fused requant is configured for) and `_CONVROT_GROUPSIZE = 256`
-  (the ConvRot group the same path supports).
-- The INT8 pair `(q, s)` is dequantized in **float32** and the un-rotation is done in float32
-  before the W4A8 quantizer sees the weight: dequantizing in bf16 would round the INT8
-  reconstruction before the 4-bit quantizer, adding an error that is not part of either
-  quantization step.
-- `_unrotate` is mandatory. The pack stores `W_rot = W H^T`; the W4A8 packer rotates **inside**
-  (`quantize_w4a8_int8_weight` is the ConvRot-aware entry point), so handing it `W_rot` would
-  give the runtime a weight with two rotations on one side of the GEMM. The converter therefore
-  un-rotates first, and the docstring states the failure mode in one line: a double rotation
-  yields noise, not a small error.
-- `quantize_w4a8_int8_weight` is used rather than a hand-built layout, so the packed nibbles, the
-  group scales, the channel scales and the codebook all come from the same class the runtime
-  reads. `ck.dequantize_w4a8_int8_weight` is called on the result to build the Card 1 reference
-  weight when bias correction is on (§7).
+The arithmetic, in the order the code performs it:
+
+1. **Dequantize in the rotated domain, float32.** $W_{\text{rot}}\approx q\cdot s$ with $q$ the
+   int8 codes and $s$ the `[N,1]` channel scale (§2.5). The product is computed in float32
+   (`q.float() * s`) so the W4A8 quantizer sees the full-precision reconstruction.
+2. **Un-rotate.** `_unrotate(dq_rot, 256)` multiplies each 256-block on the right by $H_{256}$
+   (§2.3), giving the physical weight $W\approx W_{\text{rot}}\,\mathcal H$ in float32.
+3. **Re-quantize with the ConvRot-aware entry point.** `quantize_w4a8_int8_weight` rotates the
+   input internally for `convrot_groupsize=256` (the same $\mathcal H$), then encodes the rotated
+   weight as $s^{\text{ch}}_n\,s^{\text{rel}}_{n,j}\,c[\mathrm{code}]$ with group 16 and a
+   16-entry Lloyd-Max table (§2.7). The constants are fixed in the module header:
+   `_QUANT_GROUP_SIZE = 16`, `_CONVROT_GROUPSIZE = 256`.
+4. **Write the sidecars.** `.weight` = `qdata.to(int8)` (nibbles, `[N, K/2]`),
+   `.weight_s_rel` = fp8_e4m3 `[N, K/16]`, `.weight_s_channel` = float32 `[N]`,
+   `.weight_codebook` = float32 `[16]` when the table is used.
+
+Why step 2 is not optional: the W4A8 packer rotates **inside**, so handing it $W_{\text{rot}}$
+would store $W\,\mathcal H\,\mathcal H^{\top}\,\mathcal H\!\!=\!W\mathcal H$ — a weight that, at
+runtime, is multiplied by an activation that was rotated once more, i.e. $x\,\mathcal H\,W^{\top}$
+instead of $x\,W^{\top}$. The docstring states the failure mode in one line: a double rotation
+yields noise, not a small error.
+
+`quantize_w4a8_int8_weight` is used rather than a hand-built layout, so the packed nibbles, the
+group scales, the channel scales and the codebook all come from the same class the runtime
+reads.
 
 ### 6.3 The layer stamp and the measured key delta
 
@@ -413,9 +599,6 @@ meta["layers"][base_k] = conf
 meta["layers"][L_stripped] = conf
 ```
 
-The sidecars written next to the stamp are the ones the runtime decodes: `.weight` (int8, packed
-nibbles), `.weight_s_rel` (fp8_e4m3, one per 16-element group), `.weight_s_channel` (float32, one
-per output channel) and `.weight_codebook` (float32, 16 entries) when the Lloyd-Max table is used.
 `orig_shape` is not written in this stamp because the module owns it:
 `MixedPrecisionOps.Linear.__init__` sets `_orig_shape = (out_features, in_features)`, and the
 grouped-int8 load path verifies `weight.shape[1] * 8 == _orig_shape[1] * bits` (4 bits for
@@ -423,7 +606,7 @@ grouped-int8 load path verifies `weight.shape[1] * 8 == _orig_shape[1] * bits` (
 whose packed width does not match its declared K therefore fails at load instead of running with
 a mis-sized weight; the group count follows from `K / 16` and needs no stamp field either.
 
-**Measured key delta of a one-layer conversion** (reference pack, `K = 1`, layer
+**Measured key delta of a one-layer conversion** (reference pack, $K = 1$, layer
 `transformer_blocks.0.attn.add_k_proj`, shape `[3072, 3072]`):
 
 | Key | Before | After |
@@ -458,30 +641,114 @@ what makes a second build from the hybrid possible.
 
 ## 7. Card 1 bias correction (`Qwen_Image/gen_reverse_w4a8.py --bias_correction`)
 
-### 7.1 The delta is measured against the base weight, not the INT8 dequant
+### 7.1 Why a 4-bit weight produces a bias, and what the correction removes
 
-A 4-bit weight carries a systematic error, and a Linear layer turns that error into a constant
-offset in its output. Card 1 folds the offset back into the layer bias:
+A linear layer computes $y = Wx + b$. With the quantized weight $\hat W = W + \varepsilon_4$ the
+layer computes
 
-$$\text{bias} \mathrel{-}= (W_q - W) \cdot E[x]$$
+$$
+\hat y = \hat W x + b = Wx + b + \varepsilon_4\,x = y + \varepsilon_4\,x .
+$$
 
-`W_q` is the quantized weight, `W` the original weight, `E[x]` the per-input-channel mean of that
-layer's input. The pack stores `bias − delta`; the runtime adds no extra work.
+The error term $\varepsilon_4 x$ depends on the token. Its **expectation** over the activation
+distribution is $\varepsilon_4\,\mu$ with $\mu = E[x]$, a constant vector that does not depend on
+the token — i.e. exactly a bias. Subtracting it from the layer's bias removes the systematic part
+of the error for every token, and leaves only the zero-mean fluctuation
+$\varepsilon_4\,(x - \mu)$. That is the whole content of Card 1:
 
-The reference matters: the reverse converter starts from the INT8 pack, so an INT8-based reference
-covers only the INT8 → W4A8 step, while the pack carries both transitions. Passing `--fp16` makes
-the converter read the original weight and bias from that file, so the delta is measured against
-the weight the model actually had. **No Qwen measurement of ON versus OFF exists yet**; the
-option is opt-in and a comparison must be run on the target checkpoint before it is adopted (§15).
+$$
+\boxed{\;\Delta b = \varepsilon_4\,\mu = (\hat W - W)\,E[x],\qquad b\leftarrow b-\Delta b.\;}
+$$
 
-### 7.2 What the correction writes
+`compute_int8_bias_delta` is this formula verbatim: `err = weight_dq.float() - weight_fp.float()`,
+`mu = act_mean`, `return err @ mu`. Two guards keep it honest: `act_mean is None` returns `None`
+(no measured mean, no correction), and a shape mismatch between $\mu$ and $W$'s input width
+returns `None` (the caller counts it as `bad_shape` rather than silently broadcasting).
+
+### 7.2 The reference weight must be the base weight, not the INT8 dequant
+
+$\varepsilon_4$ in §7.1 is the error of the **W4A8** weight against the weight the model actually
+had. The reverse builder starts from the INT8 pack, so the weight it has in hand is $W_q$
+(§2.6), and measuring against it gives
+
+$$
+\hat W - W_q = (\hat W - W) - (W_q - W) = \varepsilon_4 - \varepsilon_I ,
+$$
+
+i.e. the **difference** of the two errors, which is the INT8 → W4A8 step alone. Correcting with
+that quantity removes $\varepsilon_4-\varepsilon_I$ and leaves $\varepsilon_I$ in the output —
+the INT8 error of the converted layers, which the pack was supposed to have moved past. Passing
+`--fp16` makes the builder read the base weight and bias from the base file (`w_ref =
+fp16_ref.get_tensor(...)`) so the measured error is $\hat W - W = \varepsilon_4$ itself. **No
+Qwen measurement of ON versus OFF exists yet**; the option is opt-in and a comparison must be run
+on the target checkpoint before it is adopted (§15).
+
+### 7.3 The activation mean and how the DualMonitor accumulates it
+
+$\mu$ is measured per layer by a forward hook on the layer's **input**. `DualMonitor.update`
+computes, over every axis except the last,
+
+$$
+\bar x_{\text{cur}} = \frac{1}{\prod_{d<D} n_d}\sum_{\text{all leading indices}} x,
+$$
+
+and folds it into a **weighted running mean** with the timestep weight $w_t = 1 - t$:
+
+$$
+\mu \;\leftarrow\; \frac{\mu\,C + \bar x_{\text{cur}}\,w_t}{C + w_t},\qquad C\leftarrow C + w_t .
+$$
+
+The same recurrence is applied to $E[x^2]$ and to $E[\lvert x\rvert]$ (`channel_act_sq_mean`,
+`channel_importance`), which the direct converter's composite ranking uses; Card 1 itself reads
+only `channel_act_mean`. Because $w_t = 1-t$, early (high-noise) timesteps weigh more than late
+ones: the correction is fitted to the distribution the sampler spends most of its error budget
+on. The output-side scalars (`output_sum`, `output_sq_sum`) are clamped to the float16 range
+($\pm 65504$) and skipped when non-finite, so one divergent forward cannot poison the statistics.
+
+**The calibration latent is five-dimensional.** `QwenImageTransformer2DModel.process_img` unpacks
+`bs, c, t, h, w = x.shape`, so the sweep builds `x` as `[1, 16, 1, latent_size, latent_size]`. A
+four-dimensional latent fails on the first forward with
+`ValueError: not enough values to unpack (expected 5, got 4)`; that is the failure mode this
+pipeline's first calibration hit, and the fix is the 5-D shape, not a different `latent_size`.
+
+### 7.4 The hook filter, and the two measured counts
+
+The hooks match on **layer shape attributes**, not on the PyTorch class:
+
+```python
+if hasattr(module, "in_features") or hasattr(module, "in_channels"):
+```
+
+`MixedPrecisionOps.Linear` subclasses `torch.nn.Module`, has **no `weight` attribute at
+construction**, and its quantized weight is not a plain Tensor, so `isinstance(module,
+torch.nn.Linear)` matches nothing on an INT8 pack and the DualMonitor collects zero activations.
+Measured on this pipeline, the two filters differ by exactly the pack it is run on:
+
+| Calibration input | Hook filter | Layers with a measured $E[x]$ | Identity map entries |
+|---|---|---|---|
+| bfloat16 base (direct W4A8 converter, `isinstance` filter) | `torch.nn.Conv2d / torch.nn.Linear` | **846** | 846 |
+| bfloat16 base (reverse builder, shape-attribute filter) | `in_features` / `in_channels` | **847** | 846 |
+| **INT8 pack** (reverse builder, shape-attribute filter) | `in_features` / `in_channels` | **847** | 846 |
+
+The reverse builder's calibration runs on the **INT8 pack**, so the shape-attribute filter is the
+one that makes the correction reach the quantized layers at all.
+
+### 7.5 Calibration set
+
+`--num_calib_samples` defaults to **32** and `--num_inference_steps` to **25**, with
+`--latent_size 32`; the run prints a warning when the arguments differ from that recipe, so a
+number is never attributed to the standard recipe by assumption. Each sample encodes its prompt
+with the Qwen text encoder, draws a bf16 latent and sweeps the DiT over `num_inference_steps`
+timesteps with the seed `42 + i`. With 32 samples × 25 steps every layer's $\mu$ is the weighted
+mean over 800 forwards.
+
+### 7.6 What the correction writes, and the input contract
 
 Only the layers **this run lifts to W4A8** are touched. Layers that stay ConvRot INT8 keep their
 bias byte for byte, and boundary layers are never in the candidate set to begin with. The update
-is applied to the pack's own bias and cast back to the bias dtype, so a hybrid created from a
-hybrid does not accumulate two corrections by accident.
-
-The run **aborts instead of saving** when zero layers were corrected:
+is `base_bias.float() - delta` cast back to the bias dtype, so a hybrid created from a hybrid
+does not accumulate two corrections by accident. The run **aborts instead of saving** when zero
+layers were corrected:
 
 ```python
 if bias_applied == 0:
@@ -495,53 +762,9 @@ The counters printed at the end (`applied`, `no_act_mean`, `bad_shape`) are part
 layer with no measured activation mean, or a delta whose shape does not match the bias, is
 reported rather than silently skipped.
 
-### 7.3 Calibration set, and the two measured hook counts
-
-`--num_calib_samples` defaults to **32** and `--num_inference_steps` to **25**, with
-`--latent_size 32`; the run prints a warning when the arguments differ from that recipe, so a
-number is never attributed to the standard recipe by assumption. Each sample encodes its prompt
-with the Qwen text encoder, draws a bf16 latent and sweeps the DiT over `num_inference_steps`
-timesteps with the seed `42 + i`. The DualMonitor's timestep weight is `1 − t`, so early steps
-count more than late ones.
-
-**The calibration latent is five-dimensional.** `QwenImageTransformer2DModel.process_img` unpacks
-`bs, c, t, h, w = x.shape`, so the sweep builds `x` as `[1, 16, 1, latent_size, latent_size]`. A
-four-dimensional latent fails on the first forward with
-`ValueError: not enough values to unpack (expected 5, got 4)`; that is the failure mode this
-pipeline's first calibration hit, and the fix is the 5-D shape, not a different `latent_size`.
-
-The hooks match on **layer shape attributes**, not on the PyTorch class:
-
-```python
-if hasattr(module, "in_features") or hasattr(module, "in_channels"):
-```
-
-That filter is a measured requirement, not a preference. `MixedPrecisionOps.Linear` subclasses
-`torch.nn.Module`, has **no `weight` attribute at construction**, and its quantized weight is not
-a plain Tensor, so `isinstance(module, torch.nn.Linear)` matches nothing on an INT8 pack and the
-DualMonitor collects zero activations. Measured on this pipeline, the two filters differ by
-exactly the pack it is run on:
-
-| Calibration input | Hook filter | Layers with a measured `E[x]` | Identity map entries |
-|---|---|---|---|
-| bfloat16 base (direct W4A8 converter, `isinstance` filter) | `torch.nn.Conv2d / torch.nn.Linear` | **846** | 846 |
-| bfloat16 base (reverse builder, shape-attribute filter) | `in_features` / `in_channels` | **847** | 846 |
-| **INT8 pack** (reverse builder, shape-attribute filter) | `in_features` / `in_channels` | **847** | 846 |
-
-The reverse builder's calibration runs on the **INT8 pack**, so the shape-attribute filter is the
-one that makes the correction reach the quantized layers at all.
-
-### 7.4 What happens without correction
-
-Without `--bias_correction` the pack carries no correction and the systematic offset of the
-lifted layers stays in their output. Nothing in the converter changes the INT8 protect layers'
-bias in either mode, so the two paths differ only in the W4A8 layers' bias.
-
-The input contract is the other half of this section: **the INT8 pack must stay un-corrected.**
-The Stage 1 converter writes no bias correction, so its pack is the right input; feeding a
-bias-corrected pack into the reverse converter would subtract a second delta from layers that
-already carry one. A hybrid is therefore built from the plain INT8 pack, and the correction is
-applied exactly once, on the layers that become W4A8.
+The input contract is the other half: **the INT8 pack must stay un-corrected.** The Stage 1
+converter writes no bias correction, so its pack is the right input; feeding a bias-corrected pack
+into the reverse converter would subtract a second delta from layers that already carry one.
 
 ---
 
@@ -556,12 +779,10 @@ applied exactly once, on the layers that become W4A8.
 - The **pack itself needs no dedicated loader**: core declares and decodes `asym_w4a8_int8`, so
   **Load Diffusion Model** / **UNetLoader** loads the file, and the text encoder and VAE stay
   separate files as usual.
-- **What the storage costs.** A W4A8 layer stores `N*K/2` nibble-packed bytes plus `N*K/16` fp8
-  group scales plus `N` fp32 channel scales plus a 64-byte codebook, against `N*K` bytes of INT8
-  weight plus `N*4` bytes of channel scale — the saving is $\frac{7}{16}NK + 4N + 64$ bytes per
-  converted layer. Measured end to end on the reference pack: 20,458,757,737 bytes (INT8) against
-  20,454,629,273 bytes for a one-layer hybrid, i.e. the file-level change of one converted layer
-  is small because the 845 remaining INT8 layers dominate.
+- **What the storage costs.** Per converted layer the saving is §2.8's
+  $\tfrac{7}{16}NK - 64$ bytes. Measured end to end on the reference pack: 20,458,757,737 bytes
+  (INT8) against 20,454,629,273 bytes for a one-layer hybrid — the file-level change of one
+  converted layer is small because the 845 remaining INT8 layers dominate.
 - **Three tensors must never be packed.** ComfyUI's Qwen-Image detector reads the patch width
   from `img_in` and `proj_out` (64) and the text width from `txt_in` (3584); packing any of them
   halves the K the detector reads.
@@ -630,7 +851,7 @@ What **is** measured, all on the reference checkpoint:
 | INT8 base pack | 20,458,757,737 B, 3,626 keys, 846 ConvRot layers (845 × group 256, `img_in` group 64) |
 | W4A8-eligible 2-D Linears | 840 (routing rule and `diag_impact.py` agree) |
 | Boundary tensors kept in base dtype | 6 (shapes in §4.5) |
-| One-layer hybrid (`K = 1`) | 20,454,629,273 B; `converted 1 layers to W4A8 (skipped boundary=0, non-256-group=0)` |
+| One-layer hybrid ($K = 1$) | 20,454,629,273 B; `converted 1 layers to W4A8 (skipped boundary=0, non-256-group=0)` |
 | Stamp of the converted layer | `{"format": "asym_w4a8_int8", "group_size": 16, "convrot_groupsize": 256}` |
 | Key delta of the conversion | `+weight_s_rel`, `+weight_s_channel`, `+weight_codebook`, `−weight_scale` |
 | Calibration (1 sample × 2 steps, 32×32 latent, INT8 pack) | `act_mean` on 847 layers, identity map 846, exit 0 |
@@ -662,13 +883,9 @@ changes with $K$, and quality can recover and fail again. The procedure is a seq
 $K$ equal to the ranked set converts every eligible layer and leaves no INT8 remainder; nothing
 outside the ranking is touched at any $K$.
 
-**The size side of the curve is not linear in $K$.** Each W4A8 layer replaces an INT8 layer of
-the same shape, and the saving is fixed by that shape: $N\cdot K$ bytes of INT8 weight become
-$N\cdot K/2$ nibble-packed bytes plus $N\cdot K/16$ fp8 group scales plus $N$ fp32 channel
-scales and a 16-entry codebook, so the saving is $\frac{7}{16}NK + 4N + 64$ bytes. On the
-reference checkpoint the candidate shapes are `[3072, 3072]` for the attention and MLP
-projections, so a sweep has to be a **measured** sweep: the pack at each $K$ is built and its size
-read from the file.
+**The size side of the curve is not linear in $K$.** Each converted layer's saving is
+$\tfrac{7}{16}NK - 64$ bytes (§2.8), fixed by its shape, so a sweep has to be a **measured**
+sweep: the pack at each $K$ is built and its size read from the file.
 
 **The quality side of the curve needs the base checkpoint.** The gate compares the pack against
 the bfloat16 DiT, so a $K$ curve is a trajectory measurement and cannot be produced without the
@@ -687,7 +904,7 @@ base checkpoint and the text encoder.
   time.
 - **Rotation.** The stamp (`convrot_groupsize: 256`) makes the runtime rotate the activation
   online for the same group size. Nothing in the pack stores a rotation matrix; the weight is
-  stored rotated because that is the basis the GEMM multiplies in.
+  stored rotated because that is the basis the GEMM multiplies in (§2.3).
 - **Hybrid arming.** A hybrid pack carries both formats, so the INT8 stack arms in addition to the
   W4A8 path; a pack that is purely W4A8 arms only the grouped-int8 path. Measured on the reference
   one-layer hybrid: 845 `int8_tensorwise` layers and 1 `asym_w4a8_int8` layer, 846 quantized layers
@@ -708,13 +925,13 @@ base checkpoint and the text encoder.
 |---|---|
 | **Never mix ranking sources across checkpoints** | The impact JSON is a property of the weights. A ranking measured on another checkpoint reorders the conversion and silently converts the wrong layers. |
 | **Never build the hybrid from the base precision** | The rotation domain comes from the INT8 pack's stamps; re-deriving it per layer adds a second place for the domain to disagree (§3.2). |
-| **Never inject in the rotated basis** | Injecting `W_rot` measures a basis mismatch, not the quantization (§5.1). |
-| **Never double-rotate in the builder** | The W4A8 packer rotates internally; handing it the rotated INT8 weight yields noise, not a small error (§6.2). |
+| **Never inject in the rotated basis** | Injecting $W_{\text{rot}}$ measures a basis mismatch, not the quantization (§2.6, §5.1). |
+| **Never double-rotate in the builder** | The W4A8 packer rotates internally; handing it the rotated INT8 weight yields $x\,\mathcal H\,W^{\top}$ at runtime, not $x\,W^{\top}$ (§6.2). |
 | **Never pack `img_in` / `proj_out` / `txt_in`** | The Qwen-Image detector reads their `shape[1]`; packing halves the K it reads and the model is mis-sized (§4.5). |
 | **Never feed a four-dimensional calibration latent** | `process_img` unpacks five dimensions; a 4-D latent raises `ValueError: not enough values to unpack (expected 5, got 4)` (§7.3). |
-| **Never bias-correct an already-corrected pack** | The reverse converter starts from the INT8 pack; a corrected input subtracts a second delta (§7.4). |
-| **Never reference the INT8 dequant for the Card 1 delta** | It covers only the INT8 → W4A8 step and under-corrects the pack; `--fp16` is the reference that matches the model's own weight (§7.1). |
-| **Never calibrate with an `isinstance` filter on a pack** | `MixedPrecisionOps.Linear` is not an `nn.Linear`; the shape-attribute filter is what makes the DualMonitor see the packed layers (§7.3). |
+| **Never bias-correct an already-corrected pack** | The reverse converter starts from the INT8 pack; a corrected input subtracts a second delta (§7.6). |
+| **Never reference the INT8 dequant for the Card 1 delta** | It measures $\varepsilon_4-\varepsilon_I$, leaving the INT8 error in the output; `--fp16` is the reference that matches the model's own weight (§7.2). |
+| **Never calibrate with an `isinstance` filter on a pack** | `MixedPrecisionOps.Linear` is not an `nn.Linear`; the shape-attribute filter is what makes the DualMonitor see the packed layers (§7.4). |
 | **Never report a mean without the bifurcation count** | A high mean can hide a single discontinuous seed, which is a different picture (§9.2). |
 | **Never call trajectory cosine an image-quality measure** | It compares latents; identical noise correlates at 0.99. Quality is judged by decoding and looking. |
 | **Never edit `ComfyUI-master/`** | It is the bundled runtime reference; the pipeline patches at runtime only. |
@@ -725,27 +942,48 @@ base checkpoint and the text encoder.
 
 ## 14. Key formulas and function map
 
-$$\text{impact}(l) = \frac{1}{T}\sum_{t=1}^{T}\frac{\lVert x_t(l) - x_{\text{ref},t}\rVert_F^2}{\lVert x_{\text{ref},t}\rVert_F^2} \qquad\text{(mean over the recorded steps, one layer substituted)}$$
+$$H_g=\tfrac{1}{\sqrt g}H_4^{\otimes\log_4 g},\quad H_g^{\top}=H_g,\quad H_gH_g^{\top}=I,\quad H_g^{-1}=H_g
+\qquad\text{(§2.2: symmetric, orthogonal, involution)}$$
 
-$$W_q = \operatorname{dequant}_{\text{INT8}}\!\left(W H^\top\right) H \qquad\text{(the reconstruction injected, in the original basis)}$$
+$$W_{\text{rot}}=W\mathcal H^{\top}=W\mathcal H,\qquad (x\mathcal H)W_{\text{rot}}^{\top}=xW^{\top}
+\qquad\text{(§2.3: the weight/activation rotation pair is the identity)}$$
 
-$$\text{order} = \operatorname{argsort}_{\uparrow}\,\text{impact}(l), \qquad \text{candidates} = \text{order}[0:K], \qquad \text{converted} = \text{candidates} \setminus \text{boundary}$$
+$$s_n=\frac{\max_k\lvert W_{\text{rot}}[n,k]\rvert}{127},\qquad q[n,k]=\operatorname{clip}\!\left(\operatorname{round}\frac{W_{\text{rot}}[n,k]}{s_n}\right),\qquad W_q=Q\,\operatorname{diag}(s)\,\mathcal H
+\qquad\text{(§2.5–2.6)}$$
 
-$$\Delta\text{bias} = (W_q - W)\,E[x], \qquad \text{gate} = \left[\,\overline{\cos_T} \ge 0.95\,\right] \wedge \left[\,\#\{\text{bifurcated}\} = 0 / 25\,\right]$$
+$$\hat W_{\text{rot}}[n,k]=s^{\text{ch}}_n\,s^{\text{rel}}_{n,\lfloor k/16\rfloor}\,c[\mathrm{code}_{n,k}]
+\qquad\text{(§2.7: W4A8 = channel scale × group scale × 16-level table)}$$
 
-$$\text{saving}(N,K) = \frac{7}{16}NK + 4N + 64 \quad\text{bytes per converted layer}$$
+$$\text{impact}(l) = \frac{1}{T}\sum_{t=1}^{T}\frac{\lVert x_t(l) - x_{\text{ref},t}\rVert_F^2}{\lVert x_{\text{ref},t}\rVert_F^2}
+\qquad\text{(§5.2: mean over the recorded steps, one layer substituted)}$$
+
+$$\text{order} = \operatorname{argsort}_{\uparrow}\,\text{impact}(l),\qquad \text{candidates} = \text{order}[0:K],\qquad \text{converted} = \text{candidates} \setminus \text{boundary}
+\qquad\text{(§6.1)}$$
+
+$$\mu\leftarrow\frac{\mu\,C+\bar x_{\text{cur}}\,(1-t)}{C+(1-t)},\qquad \Delta b=(\hat W-W)\,\mu,\qquad b\leftarrow b-\Delta b
+\qquad\text{(§7.1, §7.3: Card 1)}$$
+
+$$\text{gate} = \left[\,\overline{\cos_T} \ge 0.95\,\right] \wedge \left[\,\#\{\text{bifurcated}\} = 0 / 25\,\right]
+\qquad\text{(§9.3)}$$
+
+$$\text{saving}(N,K)=(NK+4N)-\left(\tfrac{NK}{2}+\tfrac{NK}{16}+4N+64\right)=\tfrac{7}{16}NK-64
+\qquad\text{(§2.8)}$$
 
 | Function / argument | Role |
 |---|---|
-| `diag_impact.py <base> [impact.json]` | base = bfloat16 DiT; `--artifact` narrows the candidates to a pack's converted layers; out = impact JSON |
-| `--steps` / `--seed` (diag) | trajectory length (default 25) and the measurement seed (default 42) |
-| `--cfg` (diag) | 2.5 (family convention; the W4A8 comparator's own default is 1.0) |
-| `--limit` (diag) | smoke-test cap on the measured layer count; never use it for a ranking |
-| `convrot_int8_quant_error(w)` | true ConvRot INT8 round-trip in the original basis |
-| `_unrotate(w_rot, gs)` | `W = W_rot H` per group; `H` symmetric normalised, so `H⁻¹ = H` |
-| `rel_mse(a, b)` | per-step relative MSE, averaged over steps |
+| `build_hadamard(size)` | $H_g$ of §2.2 (Kronecker power of $H_4$, normalised by $\sqrt g$) |
+| `convrot_group_size_for_features(n)` | largest power-of-4 divisor of $K$ that is $\le 256$ |
+| `rotate_weight(W, H, g)` | $W_{\text{rot}}=W\mathcal H^{\top}$, block-wise (§2.3) |
+| `_unrotate(W_rot, g)` | $W=W_{\text{rot}}\mathcal H$, the same matrix (§2.2 involution) |
+| `pack_channelwise(w)` / `quantize_int8_channelwise(w)` | $s_n=\text{amax}_n/127$, $q=\text{round}(W_{\text{rot}}/s_n)$ (§2.5) |
+| `convrot_int8_quant_error(w)` | $W_q=Q\,\operatorname{diag}(s)\,\mathcal H$, the true INT8 reconstruction (§2.6) |
+| `rel_mse(a, b)` | per-step relative MSE, averaged over steps (§5.2) |
 | `is_boundary_layer(name)` | the candidate filter (`img_in`, `txt_in`, `time_text_embed`, `norm_out`, `proj_out`, `txt_norm`, `norm`) |
 | `_pack_key(module_name)` | writes the impact key in the pack namespace (`model.diffusion_model.` + name) |
+| `ck.quantize_w4a8_int8_weight(...)` | the W4A8 encoder of §2.7 (rotates internally, group 16, Lloyd-Max) |
+| `ck.dequantize_w4a8_int8_weight(...)` | the physical $[\,N,K\,]$ $\hat W$ used for the Card 1 delta |
+| `DualMonitor.update(x, y, m, w)` | the weighted running mean of §7.3 |
+| `compute_int8_bias_delta(W, W_q, mu)` | $\Delta b=(W_q-W)\mu$ (§7.1) |
 | `gen_reverse_w4a8.py <K> <out> <src> <impact>` | reverse hybrid builder; `--out-dir` must exist |
 | `_find_qwen_key_prefix(keys)` | signature check: `img_in.weight` + `transformer_blocks.0.attn.to_q.weight` under the same prefix |
 | `--fp16` (builder) | base reference for the Card 1 delta; without it the INT8 dequant is used and under-corrects |
