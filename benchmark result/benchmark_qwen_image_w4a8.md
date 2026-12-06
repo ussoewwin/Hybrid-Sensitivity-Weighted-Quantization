@@ -11,7 +11,7 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 |-------|---------|
 | `1on` | Bias correction **ON** (`--bias_correction`, Card 1) |
 | `1off` | Bias correction **OFF** |
-| `Qwn-Image-Edit-abliterated 1off r600` | Reverse hybrid pack: the K = 600 lowest-impact layers moved to ConvRot W4A8 with bias correction **OFF**, the remaining converted layers stay ConvRot INT8 |
+| `Qwn-Image-Edit-abliterated 1off r600` | Reverse hybrid pack with bias correction **OFF**. `r600` is the run tag recorded in the score log; neither the log nor this repository defines it, and no K value is recorded for this run, so none is asserted here. |
 | `native convrot w4a8` | Native all-W4A8 pack: every eligible layer packed `asym_w4a8_int8`, no protection |
 
 ---
@@ -97,5 +97,5 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
   - `drifted (different image)`: gradual, continuous deviation across steps while maintaining coherent compositional structure.
   - `bifurcated @step N`: discontinuous trajectory jump at step N.
 - **Bias correction:** `1on` = bias correction ON (Card 1), `1off` = bias correction OFF. Taken verbatim from each run tag in `qwen-image-w4a8.txt`.
-- **Setup tags:** `r600` = K = 600 lowest-impact layers moved to ConvRot W4A8 by `Qwen_Image/gen_reverse_w4a8.py`; the rest stay ConvRot INT8. Taken verbatim from each run tag in `qwen-image-w4a8.txt`.
+- **Setup tags:** `r600` = the run tag, taken verbatim from `qwen-image-w4a8.txt`. The tag is not defined in the log or elsewhere in this repository: the SDXL report defines `reNNN` as an impact-analysis re-estimation round, while the Flux1 report reads `r170` as K = 170, so the letter alone does not determine a K. No K value is recorded for this run.
 - **Protocol:** 25 fixed random seeds from the standard seed set. The step count, resolution, cfg, sampler and scheduler of this run are not written in the score log; the script defaults are 25 steps, 1024×1024, cfg 1.0, euler / simple. See [How to quantize Qwen Image Edit](../md/How%20to%20quantize%20Qwen%20Image%20Edit.md).
