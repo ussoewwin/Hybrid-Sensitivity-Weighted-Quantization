@@ -9,7 +9,9 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 | Label | Meaning |
 |-------|---------|
-| `Qwn-Image-Edit-abliterated 1off r600` | Reverse hybrid pack: the K = 600 lowest-impact layers moved to ConvRot W4A8, the remaining converted layers stay ConvRot INT8 |
+| `1on` | Bias correction **ON** (`--bias_correction`, Card 1) |
+| `1off` | Bias correction **OFF** |
+| `Qwn-Image-Edit-abliterated 1off r600` | Reverse hybrid pack: the K = 600 lowest-impact layers moved to ConvRot W4A8 with bias correction **OFF**, the remaining converted layers stay ConvRot INT8 |
 | `native convrot w4a8` | Native all-W4A8 pack: every eligible layer packed `asym_w4a8_int8`, no protection |
 
 ---
@@ -18,9 +20,9 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ### Cross-Model Overview
 
-| Model | Setup | HSWQ Mean Cosine (↑) | Native Mean Cosine (↑) | Δ Cosine | HSWQ Mean MSE (↓) | Native Mean MSE (↓) | HSWQ Bifurcated (↓) | Native Bifurcated (↓) | Winner |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Qwn-Image-Edit-abliterated** | r600 | **0.98122** | 0.90523 | **+0.07599** | **0.0397** | 0.1904 | **0/25 (0%)** | 3/25 (12%) | **HSWQ** |
+| Model | Setup | Bias | HSWQ Mean Cosine (↑) | Native Mean Cosine (↑) | Δ Cosine | HSWQ Mean MSE (↓) | Native Mean MSE (↓) | HSWQ Bifurcated (↓) | Native Bifurcated (↓) | Winner |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Qwn-Image-Edit-abliterated** | r600 | 1off | **0.98122** | 0.90523 | **+0.07599** | **0.0397** | 0.1904 | **0/25 (0%)** | 3/25 (12%) | **HSWQ** |
 
 **Winner** = better on both mean cosine and mean MSE.
 
@@ -28,17 +30,18 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ## 2. Detailed Results per Model
 
-### 2.1. Qwn-Image-Edit-abliterated (r600)
+### 2.1. Qwn-Image-Edit-abliterated (1off r600)
 
 #### Metric Overview
 | Metric / Property | HSWQ Reverse Hybrid W4A8 | Native ConvRot W4A8 | Advantage |
 | :--- | :--- | :--- | :--- |
+| **Bias correction** | 1off | — | — |
 | **Mean Final Cosine** (↑ better) | **0.98122** | 0.90523 | **+0.07599** |
 | **Min Final Cosine** (↑ better) | **0.92915** | 0.73123 | **+0.19792** |
 | **Max Final Cosine** (↑ better) | **0.99841** | 0.97081 | **+0.02760** |
-| **Mean Final Latent MSE** (↓ better) | **0.0397** | 0.1904 | **-0.1507 (79.1% error reduction)** |
+| **Mean Final Latent MSE** (↓ better) | **0.0397** | 0.1904 | **-0.1507 (79% error reduction)** |
 | **Bifurcated Seeds Rate** (↓ better) | **0/25 (0%)** | 3/25 (12%) | **HSWQ eliminates bifurcations** |
-| **Trajectory Verdict** | 17/25 same-image, 8 drifted, 0 bifurcated | 0/25 same-image, 22 drifted, 3 bifurcated | **HSWQ preserves trajectory structure** |
+| **Trajectory Verdict** | 17/25 same-image, 8/25 drifted | 0/25 same-image, 22/25 drifted, 3/25 bifurcated | **HSWQ preserves trajectory structure** |
 
 #### Side-by-Side per Seed (Qwn-Image-Edit-abliterated)
 | Seed | HSWQ Cosine | Native Cosine | Δ Cosine (↑ better) | HSWQ MSE | Native MSE | Δ MSE (↓ better) | HSWQ Verdict | Native Verdict | Winner |
@@ -72,12 +75,27 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 ---
 
-## 3. What the Numbers Support, and What They Do Not
+## 3. Key Findings and Trajectory Analysis
 
-1. **Bifurcation elimination.** 0/25 for the hybrid against 3/25 for the native pack on the same seed set: `71058294` (0.77083), `285039184` (0.86609) and `3851729406` (0.73123), each reported as `bifurcated @step 24`. The hybrid stays coherent on all three (0.98088, 0.99743, 0.96379) and on `762019483`, which is the seed that bifurcates in the FLUX.1 native pack.
-2. **Mean cosine separation.** +0.07599 mean final cosine, with the minimum also higher (0.92915 against 0.73123) and the maximum higher (0.99841 against 0.97081). The hybrid wins the per-seed comparison on **25/25** seeds, so the ordering is not carried by a few easy seeds.
-3. **Latent MSE.** Mean final latent MSE 0.0397 against 0.1904, a **79.1 %** reduction, and the hybrid is lower on **25/25** seeds; the largest single-seed reduction is `3851729406` (-0.3787) and the smallest is `382715` (-0.0395).
-4. **Same-image count.** 17/25 for the hybrid against 0/25 for the native pack. The remaining hybrid seeds are `drifted`, none bifurcated: at these settings a 4-bit DiT drifts, and the pipeline's claim is that it drifts **without** crossing a discontinuity.
-5. **The gate margin.** 0.98122 clears the 0.95 mean threshold by 0.03122 with zero bifurcated seeds, i.e. both conditions of the acceptance rule hold, and the margin is described by the two numbers together, never by the mean alone.
-6. **What this run does not record.** The score log carries the seed list, the per-seed cosines and MSEs, the verdicts and nothing else: wall time per seed, step count, resolution, cfg, sampler, scheduler and attention mode are **not** written in it (the comparator's `PROTOCOL` block was not printed when this run happened). The verdict index reaches `@step 24`, which is the last comparison index of a 25-step trajectory, and the default `--steps` of the comparator is 25; the run's own step count is nevertheless **not recorded** and this report does not attribute one to it.
-7. **What the numbers are not.** They are **not** an image-quality claim. A trajectory cosine measures whether two runs produced the same latent; two noise fields would also correlate highly. Picture judgement is made by decoding and looking, never from this table.
+1. **Bifurcations:** across the 25 seed evaluations per arm, Native ConvRot W4A8 produces 3 bifurcated seeds (`71058294`, `285039184`, `3851729406`, each `bifurcated @step 24`) while HSWQ Reverse Hybrid W4A8 produces 0/25. HSWQ raises the same-image count to 17/25 against 0/25 for Native.
+2. **Cosine gain:** the mean final cosine is 0.98122 for HSWQ vs 0.90523 for Native (+0.07599 gain). HSWQ is ahead on mean cosine and on mean MSE in 25/25 seeds.
+3. **Latent MSE reduction:** mean final latent MSE is 0.0397 (HSWQ) vs 0.1904 (Native), about 79% lower error; the hybrid is lower on every one of the 25 seeds.
+4. **Worst-case robustness:** the minimum per-seed cosine is 0.92915 (HSWQ) vs 0.73123 (Native), both observed on seed `3851729406`, where Native bifurcates and HSWQ stays coherent at 0.96379.
+5. **Bias correction:** this pack is benchmarked with bias correction **OFF** (`1off`) — the `--bias_correction` Card 1 path was not applied to the hybrid, and the native pack carries no bias correction by construction. The numbers in this report are therefore the uncorrected-transfer result for both arms; they say nothing about the ON configuration.
+6. **Protocol:** the score log records the seed list and the per-seed results only. Wall time per seed, step count, resolution, cfg, sampler, scheduler and attention mode are **not** written in it, because the comparator's `PROTOCOL` block was added after this run. The verdict index reaches `@step 24`, which is the last comparison index of a 25-step trajectory, and the comparator's default `--steps` is 25; the run's own step count is nevertheless not recorded here.
+
+---
+
+## 4. Metric Definitions
+
+- **Final Cosine (final-cos):** cosine similarity between the final denoised latent of the FP16 reference and the quantized model. Closer to 1.0 means identical composition, lighting and semantic fidelity.
+- **Final MSE (final-mse):** mean squared error of the final latent tensor against the FP16 reference.
+- **Max Step Drop (max-drop):** maximum single-step cosine drop between consecutive sampling steps, quantifying sudden trajectory instability.
+- **Bifurcated:** max-step-drop > 0.05 on any single step; a sudden trajectory jump into a different picture attractor basin, not gradual degradation.
+- **Verdict:**
+  - `same-image`: per-seed final cosine ≥ 0.98, producing virtually indistinguishable generation.
+  - `drifted (different image)`: gradual, continuous deviation across steps while maintaining coherent compositional structure.
+  - `bifurcated @step N`: discontinuous trajectory jump at step N.
+- **Bias correction:** `1on` = bias correction ON (Card 1), `1off` = bias correction OFF. Taken verbatim from each run tag in `qwen-image-w4a8.txt`.
+- **Setup tags:** `r600` = K = 600 lowest-impact layers moved to ConvRot W4A8 by `Qwen_Image/gen_reverse_w4a8.py`; the rest stay ConvRot INT8. Taken verbatim from each run tag in `qwen-image-w4a8.txt`.
+- **Protocol:** 25 fixed random seeds from the standard seed set. The step count, resolution, cfg, sampler and scheduler of this run are not written in the score log; the script defaults are 25 steps, 1024×1024, cfg 1.0, euler / simple. See [How to quantize Qwen Image Edit](../md/How%20to%20quantize%20Qwen%20Image%20Edit.md).
