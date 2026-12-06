@@ -2,8 +2,7 @@
 license: apache-2.0
 base_model:
 - Qwen/Qwen-Image-Edit
-- Qwen/Qwen-Image-Edit-2509
-- jiangchengchengNLP/Qwen-Edit-2509-abliterated
+- Qwen/Qwen-Image-Edit-2511
 tags:
 - image-to-image
 - image-editing
@@ -89,8 +88,8 @@ Deterministic 25-seed latent-trajectory comparison on `Qwn-Image-Edit-abliterate
 
 ### Base Models
 These models are derivatives of their respective creators. All credit for model merging, aesthetic tuning, and training belongs to the original creators.
-- **Qwn-Image-Edit-abliterated (`v1.6-bf16`)**: Created by [ddpm_jcc](https://civitai.red/user/ddpm_jcc) ([Model Page](https://civitai.red/models/2246542?modelVersionId=2553500) / [jiangchengchengNLP/Qwen-Edit-2509-abliterated](https://huggingface.co/jiangchengchengNLP/Qwen-Edit-2509-abliterated)).
-- **Base Architecture**: [Qwen/Qwen-Image-Edit](https://huggingface.co/Qwen/Qwen-Image-Edit) / [Qwen/Qwen-Image-Edit-2509](https://huggingface.co/Qwen/Qwen-Image-Edit-2509) (Qwen Team, Apache-2.0).
+- **Qwn-Image-Edit-abliterated (`v1.6-bf16`)**: Created by [ddpm_jcc](https://civitai.red/user/ddpm_jcc) ([Model Page](https://civitai.red/models/2246542?modelVersionId=2553500)).
+- **Base Architecture**: [Qwen/Qwen-Image-Edit](https://huggingface.co/Qwen/Qwen-Image-Edit) / [Qwen/Qwen-Image-Edit-2511](https://huggingface.co/Qwen/Qwen-Image-Edit-2511) (Qwen Team, Apache-2.0).
 
 ### Quantization Framework
 - **HSWQ / ConvRot W4A8 Pipeline**: [Hybrid-Sensitivity-Weighted-Quantization (HSWQ)](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization)
