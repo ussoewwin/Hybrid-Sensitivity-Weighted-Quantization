@@ -36,7 +36,7 @@ and states, for each, the measured value it produces. Every later section is a c
 
 This pipeline builds a **4-bit hybrid** FLUX.1 DiT from a pack that is already quantized:
 the input is the **ConvRot INT8 pack** (every converted layer rotated and packed INT8, error
-near zero), and the builder moves the lowest-impact layers to ConvRot W4A8 in ascending
+near zero), and the builder moves the **r** lowest-impact layers to ConvRot W4A8 in ascending
 order of measured trajectory impact**. The ordering comes from `diag_impact.py`, which replaces
 one layer at a time with its **true ConvRot INT8 reconstruction in the original basis** and
 records the per-step latent divergence of a full sampling trajectory; the score is the mean
@@ -145,7 +145,7 @@ Replacing an INT8 layer of shape `(N, K)` by a W4A8 layer saves
 
 $$\Delta(N, K) = N K - \left(\frac{N K}{2} + \frac{N K}{16} + 4 N + 64\right) = \frac{7}{16} N K - 4 N - 64 \quad\text{bytes}$$
 
-Measured on the 64×512 layer: 32,768 bytes of INT8 against 18,752 bytes of W4A8 storage, a saving of 14,016 bytes, which is the formula's value. The saving is a function of the layer shape only, so the byte cost of the next layer the run converts depends on which layer the ranking puts next (§11).
+Measured on the 64×512 layer: 32,768 bytes of INT8 against 18,752 bytes of W4A8 storage, a saving of 14,016 bytes, which is the formula's value. The saving is a function of the layer shape only, so the byte cost of the next r layer depends on which layer the ranking puts next (§11).
 
 ### 2.8 The Card 1 bias fold
 

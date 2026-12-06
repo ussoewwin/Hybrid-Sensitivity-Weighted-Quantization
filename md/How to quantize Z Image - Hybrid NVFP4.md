@@ -18,7 +18,7 @@ for this hybrid. The reverse method stays in the low-error regime where additivi
 (`--attention sage2`) in **TC (W4A4)** mode after `input_scale` calibration. That
 **SA2 + TC** pair is the accelerated production configuration, and it is the only
 configuration a gate result is valid for. Scores are
-**checkpoint-specific**: impact ranking, `K`, and the trajectory numbers must be re-measured for
+**checkpoint-specific**: impact ranking, `k`, and the trajectory numbers must be re-measured for
 every model and are not transferable. Reference numbers for one example model (moodyProMix
 collectorsEdition) are listed in [Step 8](#step-8-finding-k) as a sanity-check ground truth only.
 
@@ -125,10 +125,10 @@ On Windows, set `PYTHONIOENCODING=utf-8` in the shell to avoid cp932 decode erro
 | `<base>` | base fp16/bf16 Z Image UNet `.safetensors` (e.g. `test.safetensors`) |
 | `<int8>` | complete ConvRot INT8 UNet from [How to quantize Z Image.md](How%20to%20quantize%20Z%20Image.md) (e.g. `test2.safetensors`) |
 | `<impact>.json` | **created by Step 2** at `impact/impact_<stem>.json` — never downloaded, never copied from another model |
-| `<hybrid>` | hybrid output of Step 3, name pattern `<model>_hswq_hybrid_nv<K>_convrot_nvfp4.safetensors` |
-| `<calib>` | calibrated hybrid output of Step 5, name pattern `<model>_hswq_hybrid_nv<K>_convrot_nvfp4_calib.safetensors` |
+| `<hybrid>` | hybrid output of Step 3, name pattern `<model>_hswq_hybrid_nv<k>_convrot_nvfp4.safetensors` |
+| `<calib>` | calibrated hybrid output of Step 5, name pattern `<model>_hswq_hybrid_nv<k>_convrot_nvfp4_calib.safetensors` |
 | `<native>` | native full-NVFP4 output of Step 4 (e.g. `test4.safetensors`) |
-| `<K>` | integer: how many lowest-impact layers to convert to NVFP4 (search this; not fixed) |
+| `<k>` | integer: how many lowest-impact layers to convert to NVFP4 (search this; not fixed) |
 | `<comfy_path>` | folder that contains `comfy/` (bundled: `ComfyUI-master`) |
 | `<clip>` | local Qwen3-4B text encoder `.safetensors` |
 
@@ -142,9 +142,9 @@ On Windows, set `PYTHONIOENCODING=utf-8` in the shell to avoid cp932 decode erro
   │ Step 2: Z_Image/diag_impact.py --steps 12 --seed 42   (writes <impact>.json, 15–50 min)
   ▼
 <impact>.json
-  │ Step 3: Z_Image/gen_reverse_nvfp4.py <K> <hybrid> <int8> <impact>.json
+  │ Step 3: Z_Image/gen_reverse_nvfp4.py <k> <hybrid> <int8> <impact>.json
   ▼
-<hybrid>  (K lowest-impact layers → NVFP4, rest INT8)
+<hybrid>  (k lowest-impact layers → NVFP4, rest INT8)
   │
   ├─ Step 4: Z_Image/native_convert_nvfp4_zi.py --model <base> --output <native>   (comparison model)
   ▼
@@ -153,7 +153,7 @@ On Windows, set `PYTHONIOENCODING=utf-8` in the shell to avoid cp932 decode erro
 <calib>  (hybrid + *.input_scale, REQUIRED for TC/W4A4)
   │ Step 6: benchmark/zi_convrot_nvfp4_traj_compare.py --tc --attention sage2 (25 seeds × 12 steps)
   ▼
-PASS iff final-cosine mean ≥ 0.95 and 0/25 bifurcated  →  else change <K> (Step 8)
+PASS iff final-cosine mean ≥ 0.95 and 0/25 bifurcated  →  else change <k> (Step 8)
   │ Step 7: same traj_compare on <native> WITHOUT --tc (auto parity) — comparison baseline
   ▼
 Step 9: upload + cleanup
@@ -196,11 +196,11 @@ Run from the clone directory (script auto-resolves the repo root for `benchmark/
 
 ---
 
-## Step 3. Reverse hybrid conversion (`<K>` lowest-impact layers → NVFP4)
+## Step 3. Reverse hybrid conversion (`<k>` lowest-impact layers → NVFP4)
 
 ```bash
-python Z_Image/gen_reverse_nvfp4.py <K> \
-  "<model>_hswq_hybrid_nv<K>_convrot_nvfp4.safetensors" \
+python Z_Image/gen_reverse_nvfp4.py <k> \
+  "<model>_hswq_hybrid_nv<k>_convrot_nvfp4.safetensors" \
   "<int8>" "<impact>.json" \
   [--out-dir "<output-dir>"]      # default: "." (cwd)
 ```
@@ -208,13 +208,13 @@ python Z_Image/gen_reverse_nvfp4.py <K> \
 What it does:
 
 1. Ranks layers by `<impact>.json` **ascending** (lowest impact first).
-2. For the first **K**: INT8 dequant (`q × scale` → rotated W_rot) → Kitchen
+2. For the first **k**: INT8 dequant (`q × scale` → rotated W_rot) → Kitchen
    `TensorCoreNVFP4Layout` NVFP4 (`format` nvfp4, `convrot` true, `groupsize` 256) —
    **without re-rotating** (INT8 weights are already stored rotated W@H^T).
 3. Replaces those layers with `.weight` (U8 packed) / `.weight_scale` (F8_E4M3) /
    `.weight_scale_2` (F32) / `.comfy_quant` (U8 tensor). Remaining layers keep INT8 keys intact.
 
-Result: **(208 − K) INT8 + K NVFP4**. Start **K = 90** (see Step 8 for the search rule).
+Result: **(208 − k) INT8 + k NVFP4**. Start **r90** (see Step 8 for the search rule).
 
 **On-disk format of converted layers:**
 `.weight` U8 `[out, in/2]` + `.weight_scale` F8_E4M3 + `.weight_scale_2` F32 + `.comfy_quant`
@@ -252,11 +252,11 @@ python Z_Image/calib_input_scale_nvfp4.py "<base>" "<hybrid>" "<calib>" \
 - Output `<calib>` is an exact copy of `<hybrid>` plus `*.input_scale` (F32) keys. ~10–15 min.
 - Progress: `calibrating: 128 trajectories x 4 steps, seed 42`, `[8/128] ... [128/128]`,
   `amax coverage: N/N`, then `input_scale formula: amax / 2688` and `COMPLETE done=True`.
-- **Verify** the key count equals K (0 keys ⇒ TC will collapse):
+- **Verify** the key count equals k (0 keys ⇒ TC will collapse):
 
 ```bash
 python -c "from safetensors import safe_open; f=safe_open(r'<calib>','pt'); ks=[k for k in f.keys() if k.endswith('.input_scale')]; print('input_scale keys:', len(ks))"
-# expect: input_scale keys: <K>
+# expect: input_scale keys: <k>
 ```
 
 ---
@@ -338,26 +338,26 @@ python benchmark/zi_convrot_nvfp4_traj_compare.py \
 
 ---
 
-## Step 8. Finding K
+## Step 8. Finding k
 
-`K` is checkpoint-specific; the quality surface is often **not a single cliff** (failing seeds change
-with K, quality can recover then fail again). Search **sequentially, 10 at a time, one process at a time**:
+`k` is checkpoint-specific; the quality surface is often **not a single cliff** (failing seeds change
+with k, quality can recover then fail again). Search **sequentially, 10 at a time, one process at a time**:
 
-1. Start at **K = 90** → Step 3 → Step 5 → Step 6.
-2. nv90 **passes** (mean ≥ 0.95, 0/25 bifurcated) → raise K by 10 (nv100, nv110, ...) and repeat.
-   The answer is the **largest K that still passes** — keep raising until it fails.
-3. nv90 **fails** → lower K by 10 (nv80, nv70, ...) until it passes; that K is the answer.
-4. **Any K with bifurcated > 0 is rejected**, even if the mean ≥ 0.95.
-5. If the boundary is ambiguous, sweep K±1–2 around it (islands happen).
+1. Start at **r90** → Step 3 → Step 5 → Step 6.
+2. nv90 **passes** (mean ≥ 0.95, 0/25 bifurcated) → raise k by 10 (nv100, nv110, ...) and repeat.
+   The answer is the **largest k that still passes** — keep raising until it fails.
+3. nv90 **fails** → lower k by 10 (nv80, nv70, ...) until it passes; that k is the answer.
+4. **Any k with bifurcated > 0 is rejected**, even if the mean ≥ 0.95.
+5. If the boundary is ambiguous, sweep k±1–2 around it (islands happen).
 
 ### Reference results (moodyProMix_collectorsEdition, 20 seeds × 12 steps)
 
 > Measured **before** SA2 existed in this benchmark (the `--attention` option was added
 > 2026-09-10), so these numbers are without SA2 acceleration. They are kept as-is for the
-> TC-vs-parity ordering only. Re-measure a candidate `<K>` in the **SA2 + TC** configuration before
+> TC-vs-parity ordering only. Re-measure a candidate `<k>` in the **SA2 + TC** configuration before
 > shipping it.
 
-| Model | K | mean | min | max | same-image | bifurcated | GEMM |
+| Model | k | mean | min | max | same-image | bifurcated | GEMM |
 |---|---|---|---|---|---|---|---|
 | nv90 | 90 | 0.95852 | 0.82504 | 0.98816 | 5/20 | 0/20 | TC (W4A4) |
 | **nv100 (final)** | **100** | **0.96033** | **0.87123** | **0.98680** | **4/20** | **0/20** | **TC (W4A4)** |
@@ -367,7 +367,7 @@ with K, quality can recover then fail again). Search **sequentially, 10 at a tim
 
 ## Step 9. Upload and cleanup
 
-Upload the final calibrated hybrid (`<model>_hswq_hybrid_nv<K>_convrot_nvfp4_calib.safetensors`)
+Upload the final calibrated hybrid (`<model>_hswq_hybrid_nv<k>_convrot_nvfp4_calib.safetensors`)
 to Hugging Face — the file needs no extra packing; ComfyUI loads it directly
 (`ComfyUI-HSWQ-Loader-and-Tools`, or any `nvfp4`-capable loader, with TC auto-detected from
 `input_scale`). The `upload.py` template in the repo root uploads a file with `huggingface_hub`;
@@ -375,7 +375,7 @@ edit the values at the top (username, repo, your **Write**-capable token, file p
 then run `python upload.py`.
 
 **Keep:** `<base>`, `<int8>`, and the final `<calib>` (production artifact).
-**Delete:** intermediate hybrids from rejected K values, the uncalibrated `<hybrid>`, and `<native>`.
+**Delete:** intermediate hybrids from rejected k values, the uncalibrated `<hybrid>`, and `<native>`.
 
 ---
 
@@ -390,7 +390,7 @@ then run `python upload.py`.
 | `save_file` ValueError | `.comfy_quant` must be a **U8 tensor** (`torch.frombuffer(...).clone()`), not raw bytes |
 | `GEMM MODE: PARITY` while `--tc` was passed | `input_scale` keys missing or force not applied — run Step 5 and re-check the key count |
 | final cosine collapses to ~0.18 | **TC forced without `input_scale`** — run calibration (Step 5) |
-| mean ≥ 0.95 but bifurcated > 0 | Reject this K; lower K by 10 (high-impact layers are breaking) |
+| mean ≥ 0.95 but bifurcated > 0 | Reject this k; lower k by 10 (high-impact layers are breaking) |
 | `SafetensorError: I/O error: disk` | Disk full — keep ≥ 40 GB free (see Prerequisites) |
 | Numbers differ from a previous run | Confirm `--steps 12`, the exact 25-seed set, the calibrated file, `--attention sage2`, and check the `GEMM MODE:` line |
 | `attention mode   : sdpa` in the report | SA2 was not armed — pass `--attention sage2`; every gate run uses it |
@@ -403,7 +403,7 @@ then run `python upload.py`.
 |---|---|
 | `Z_Image/native_convert_int8_convrot_zi.py` | Step 1 — ConvRot INT8 (prerequisite, see [How to quantize Z Image.md](How%20to%20quantize%20Z%20Image.md)) |
 | `Z_Image/diag_impact.py` | Step 2 — per-layer NVFP4 trajectory impact → `<impact>.json` |
-| `Z_Image/gen_reverse_nvfp4.py` | Step 3 — reverse hybrid converter (K lowest-impact layers → NVFP4) |
+| `Z_Image/gen_reverse_nvfp4.py` | Step 3 — reverse hybrid converter (k lowest-impact layers → NVFP4) |
 | `Z_Image/native_convert_nvfp4_zi.py` | Step 4 — native full-NVFP4 comparison model |
 | `Z_Image/calib_input_scale_nvfp4.py` | Step 5 — `input_scale = amax / 2688` calibration (enables TC/W4A4) |
 | `benchmark/zi_convrot_nvfp4_traj_compare.py` | Steps 6–7 — deterministic 25-seed per-step trajectory divergence (cosine, bifurcation, GEMM-mode counters, SA2 attention via `--attention sage2`) |

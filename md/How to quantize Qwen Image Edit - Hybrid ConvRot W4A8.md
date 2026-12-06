@@ -21,7 +21,7 @@ A hybrid file therefore holds three layer kinds:
 
 | Layer kind | Format | Which layers |
 |---|---|---|
-| W4A8 | `asym_w4a8_int8` (4-bit codes, INT8 activations) | the K lowest-impact layers of the ranking |
+| W4A8 | `asym_w4a8_int8` (4-bit codes, INT8 activations) | the k lowest-impact layers of the ranking (r600 = 600 layers) |
 | ConvRot INT8 protect | `int8_tensorwise` + `convrot` | the remaining converted layers |
 | Base dtype | source dtype, untouched | the six shape-critical tensors and every 1D tensor |
 
@@ -82,23 +82,23 @@ python "Qwen_Image/diag_impact.py" \
 - One pristine trajectory plus one trajectory per measured layer; the run is long by design.
 - The JSON is checkpoint-specific - never reuse another model's impact file.
 
-## Step 2 - Convert the K lowest-impact layers to W4A8
+## Step 2 - Convert the k lowest-impact layers to W4A8
 
-`K` counts the lowest-impact layers moved to W4A8. `K` equal to the ranked set converts every
-eligible layer; nothing outside the ranking is touched. `K` is checkpoint-specific and there is
+`k` counts the lowest-impact layers moved to W4A8. `k` equal to the ranked set converts every
+eligible layer; nothing outside the ranking is touched. `k` is checkpoint-specific and there is
 no pre-measured value in this document: the pool is **840** layers on the reference checkpoint,
-and the decision comes from the Step 3 gate. Search sequentially, one process at a time: raise K
-until the gate fails, then keep the largest K that still passes.
+and the decision comes from the Step 3 gate. Search sequentially, one process at a time: raise k
+until the gate fails, then keep the largest k that still passes.
 
 ```bash
-python "Qwen_Image/gen_reverse_w4a8.py" <K> \
-  "<qwen_image_edit>_hybrid_w<K>_convrot_w4a8.safetensors" \
+python "Qwen_Image/gen_reverse_w4a8.py" <k> \
+  "<qwen_image_edit>_hybrid_w<k>_convrot_w4a8.safetensors" \
   "<path-to-unet>/<qwen_image_edit>_native_convrot_int8.safetensors" \
   "impact/impact_<stem>.json" \
   --out-dir "<path-to-output-dir>"
 ```
 
-- Positional arguments: `K`, output file name, INT8 pack, impact JSON.
+- Positional arguments: `k`, output file name, INT8 pack, impact JSON.
 - `--out-dir` must already exist; the writer creates its temp file inside it.
 - Layers whose `comfy_quant` is not ConvRot INT8 with `convrot_groupsize` 256 are skipped
   automatically - on the reference pack that is `img_in` (group 64).
@@ -128,8 +128,8 @@ builds the calib contexts, and a DualMonitor records the per-layer `E[x]` over
 `--calib_file`, `--clip_path` and `--comfy_path` are all required.
 
 ```bash
-python "Qwen_Image/gen_reverse_w4a8.py" <K> \
-  "<qwen_image_edit>_hybrid_w<K>_convrot_w4a8_bc.safetensors" \
+python "Qwen_Image/gen_reverse_w4a8.py" <k> \
+  "<qwen_image_edit>_hybrid_w<k>_convrot_w4a8_bc.safetensors" \
   "<path-to-unet>/<qwen_image_edit>_native_convrot_int8.safetensors" \
   "impact/impact_<stem>.json" \
   --bias_correction \
@@ -158,7 +158,7 @@ python "Qwen_Image/gen_reverse_w4a8.py" <K> \
 ```bash
 python benchmark/qwen_image_edit_w4a8_traj_compare.py \
   --fp16 "<path-to-unet>/<qwen_image_edit>.safetensors" \
-  --w4a8 "<path-to-unet>/<qwen_image_edit>_hybrid_w<K>_convrot_w4a8.safetensors" \
+  --w4a8 "<path-to-unet>/<qwen_image_edit>_hybrid_w<k>_convrot_w4a8.safetensors" \
   --clip_path "<path-to-clip>/<qwen2.5-vl-7b>.safetensors" \
   --comfy_path "<path-to-ComfyUI>" \
   --steps 25 \
