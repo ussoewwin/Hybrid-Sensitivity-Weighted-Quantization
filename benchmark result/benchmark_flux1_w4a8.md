@@ -203,5 +203,5 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
   - `same-image`: per-seed final cosine ≥ 0.98, producing virtually indistinguishable generation.
   - `drifted (different image)`: gradual, continuous deviation across steps while maintaining coherent compositional structure.
   - `bifurcated @step N`: discontinuous trajectory jump at step N.
-- **Setup tags:** `r170` / `r180` = the run tags, taken verbatim from `flux1w4a8.txt`. The log does not define the tags; no meaning and no K value are asserted in this report.
+- **Setup tags:** `r170` / `r180` = the run tags, taken verbatim from `flux1w4a8.txt`. The log does not define the tags; no meaning is asserted in this report.
 - **Protocol:** 25 fixed seeds from the standard seed set. The resolution, step count, cfg, sampler and scheduler of this run are not written in the score log; the script defaults are 12 steps, 1024×1024, cfg 1.0, euler / simple. See [How to quantize Flux1 - Hybrid ConvRot W4A8](../md/How%20to%20quantize%20Flux1%20-%20Hybrid%20ConvRot%20W4A8.md).

@@ -97,5 +97,5 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
   - `drifted (different image)`: gradual, continuous deviation across steps while maintaining coherent compositional structure.
   - `bifurcated @step N`: discontinuous trajectory jump at step N.
 - **Bias correction:** `1on` = bias correction ON (Card 1), `1off` = bias correction OFF. Taken verbatim from each run tag in `qwen-image-w4a8.txt`.
-- **Setup tags:** `r600` = the run tag, taken verbatim from `qwen-image-w4a8.txt`. The log does not define the tag; no meaning and no K value are asserted in this report.
+- **Setup tags:** `r600` = the run tag, taken verbatim from `qwen-image-w4a8.txt`. The log does not define the tag; no meaning is asserted in this report.
 - **Protocol:** 25 fixed random seeds from the standard seed set. The step count, resolution, cfg, sampler and scheduler of this run are not written in the score log; the script defaults are 25 steps, 1024×1024, cfg 1.0, euler / simple. See [How to quantize Qwen Image Edit](../md/How%20to%20quantize%20Qwen%20Image%20Edit.md).
