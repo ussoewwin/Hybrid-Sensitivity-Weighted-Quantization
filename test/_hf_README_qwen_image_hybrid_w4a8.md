@@ -3,6 +3,7 @@ license: apache-2.0
 base_model:
 - Qwen/Qwen-Image-Edit
 - Qwen/Qwen-Image-Edit-2509
+- jiangchengchengNLP/Qwen-Edit-2509-abliterated
 tags:
 - image-to-image
 - image-editing
@@ -41,7 +42,7 @@ High-fidelity **Reverse-Method Hybrid ConvRot W4A8** (`asym_w4a8_int8` + `int8_t
 
 | Filename | Base Model | Version / Recipe | Quantization | File Size | Baseline Size | License |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `qwen-image-editablitrated-v1.6_hswq_1off_r600_hybrid_convrot_w4a8.safetensors` | `Qwn-Image-Edit-abliterated` (`Qwen/Qwen-Image-Edit`) | v1.6 (`1off`, `r600`) | Hybrid ConvRot W4A8 (`asym_w4a8_int8` + `int8_tensorwise`) | **~14.18 GB** (13.21 GiB) | ~40.86 GB (38.05 GiB BF16) | Apache-2.0 |
+| `qwen-image-editablitrated-v1.6_hswq_1off_r600_hybrid_convrot_w4a8.safetensors` | [Qwn-Image-Edit-abliterated](https://civitai.red/models/2246542?modelVersionId=2553500) | v1.6-bf16 (`1off`, `r600`) | Hybrid ConvRot W4A8 (`asym_w4a8_int8` + `int8_tensorwise`) | **~14.18 GB** (13.21 GiB) | ~40.86 GB (38.05 GiB BF16) | Apache-2.0 |
 
 ---
 
@@ -86,10 +87,17 @@ Deterministic 25-seed latent-trajectory comparison on `Qwn-Image-Edit-abliterate
 
 ## 📜 Credits & License
 
-- **Base Architecture:** [Qwen/Qwen-Image-Edit](https://huggingface.co/Qwen/Qwen-Image-Edit) / [Qwen/Qwen-Image-Edit-2509](https://huggingface.co/Qwen/Qwen-Image-Edit-2509) (Qwen Team, Apache-2.0)
-- **Abliterated Checkpoint:** `Qwn-Image-Edit-abliterated` v1.6 (community merge available via [civitai.red](https://civitai.red))
-- **Quantization Pipeline:** [Hybrid-Sensitivity-Weighted-Quantization (HSWQ)](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization)
-- **License:** Apache-2.0 (inherited from the base model; please also adhere to the upstream checkpoint terms).
+### Base Models
+These models are derivatives of their respective creators. All credit for model merging, aesthetic tuning, and training belongs to the original creators.
+- **Qwn-Image-Edit-abliterated (`v1.6-bf16`)**: Created by [ddpm_jcc](https://civitai.red/user/ddpm_jcc) ([Model Page](https://civitai.red/models/2246542?modelVersionId=2553500) / [jiangchengchengNLP/Qwen-Edit-2509-abliterated](https://huggingface.co/jiangchengchengNLP/Qwen-Edit-2509-abliterated)).
+- **Base Architecture**: [Qwen/Qwen-Image-Edit](https://huggingface.co/Qwen/Qwen-Image-Edit) / [Qwen/Qwen-Image-Edit-2509](https://huggingface.co/Qwen/Qwen-Image-Edit-2509) (Qwen Team, Apache-2.0).
+
+### Quantization Framework
+- **HSWQ / ConvRot W4A8 Pipeline**: [Hybrid-Sensitivity-Weighted-Quantization (HSWQ)](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization)
+
+---
+
+**Disclaimer:** These models are provided for optimization and research purposes. Please adhere to the original licenses and terms of the base models.
 
 ---
 
