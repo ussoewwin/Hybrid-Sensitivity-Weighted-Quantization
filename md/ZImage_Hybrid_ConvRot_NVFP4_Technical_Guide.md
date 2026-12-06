@@ -31,7 +31,7 @@ measured value it produces. Every later section is a consequence of §2.
 
 This pipeline builds a **4-bit hybrid** Z-Image DiT from a pack that is already quantized:
 the input is the **ConvRot INT8 UNet** (every converted layer rotated and packed INT8, error
-near zero), and the builder converts the **$r$ lowest-impact layers to NVFP4 in ascending
+near zero), and the builder converts the lowest-impact layers to NVFP4 in ascending
 order of measured trajectory impact**. The ordering comes from `diag_impact.py`, which replaces
 one layer at a time with its **true NVFP4 round-trip reconstruction** (E2M1 4-bit codes in
 16-element blocks with a global scale, the same `comfy_kitchen` kernel that produces the
@@ -60,8 +60,8 @@ every checkpoint** (native bifurcates on 4 seeds spread over 3 of the 11 checkpo
 | **pristine run $x_{\text{ref}}$** | The trajectory run of the **unquantized FP16 base** — `diag_impact.py` calls `load_zit_model(a.base, device, comfy_path, is_nvfp4=False)`. The INT8 pack is the *build* input; the measurement's zero point is the FP16 model. |
 | **perturbed run $x_T(l)$** | The trajectory run where candidate $l$'s FP16 weight is replaced by its NVFP4 round-trip reconstruction, every other layer left at FP16. |
 | **trajectory impact $\text{impact}(l)$** | $\dfrac{\lVert x_T(l) - x_{\text{ref}}\rVert_F^2}{\lVert x_{\text{ref}}\rVert_F^2}$ — one scalar per candidate layer and seed; the JSON stores the mean over seeds (§2.10). |
-| **reverse order** | Candidates sorted **ascending** by $\text{impact}(l)$; the builder takes the first $r$ as conversion candidates (boundary modules inside them are then skipped and are **not** back-filled, §4, §6.1). |
-| **$r$** | How many lowest-impact layers enter the conversion loop — the number the run tag carries (`r170` = 170 layers). A per-checkpoint search value, not a method constant. The converted count is $\le r$ because of the boundary skip. |
+| **reverse order** | Candidates sorted **ascending** by $\text{impact}(l)$; the builder takes the first r as conversion candidates (boundary modules inside them are then skipped and are **not** back-filled, §4, §6.1). |
+| **r** | The number of lowest-impact layers the run converts — the figure the tag carries (`r170` = 170 layers). A per-checkpoint search value, not a method constant. The converted count is at most r because of the boundary skip. |
 | **boundary layer** | A module excluded from conversion regardless of its rank: `cap_embedder`, `x_embedder`, `final_layer`, `norm_out`, `t_embedder`, `context_embedder`. |
 | **native NVFP4** | Every candidate 2D Linear of the `Z-Image-Turbo` profile (`layers.*`, refiners excluded by the Kitchen blacklist: `cap_embedder`, `x_embedder`, `noise_refiner`, `context_refiner`, `t_embedder`, `final_layer`) converted to NVFP4 by `Z_Image/native_convert_nvfp4_zi.py` — the comparison baseline. Blacklisted tensors are written back as `bfloat16`. The converter writes **no `input_scale`**, so a native pack runs parity (W4A16) by construction; "native" is used repo-wide in this sense. |
 | **TC (W4A4)** | Blackwell Tensor Core GEMM: 4-bit weights against 4-bit activations scaled by the calibrated `input_scale` (§2.7). |
@@ -279,7 +279,7 @@ def nvfp4_quant_error(w):
 The measurement must use the same quantizer the artifact will be built with. An
 E4M3-per-256 simulation is a different quantization: its error magnitude is roughly an order of
 magnitude smaller and its error is distributed more evenly, which **flattens the ranking** — the
-top of the list stops separating from the middle, and the $r$ cut lands on noise. The docstring
+top of the list stops separating from the middle, and the r cut lands on noise. The docstring
 records the ratio (~13×).
 
 ### 5.2 Trajectory loop and the terminal-state metric
@@ -400,8 +400,8 @@ ranked = [k[:-len(".weight")] if k.endswith(".weight") else k
 for L in ranked[:a.k]:
 ```
 
-Ascending sort, take the first $r$. No weighting, no threshold, no per-block quota: one scalar
-per layer, one cut. The $r$ argument is the whole control surface, which is what makes the search
+Ascending sort, take the first r. No weighting, no threshold, no per-block quota: one scalar
+per layer, one cut. The r argument is the whole control surface, which is what makes the search
 in §11 a one-dimensional sweep.
 
 Three details of the loop matter when reading a build log:
@@ -409,7 +409,7 @@ Three details of the loop matter when reading a build log:
 - **The boundary skip does not back-fill.** `ranked[:a.k]` is a fixed slice, and a boundary module
   inside it is skipped (`SKIP (boundary layer)`), so the number of converted layers is $\le r$.
   The log prints the real count as `converted {n_conv} layers to NVFP4`; compare that number, not
-  $r$, against the `input_scale` key count written by the calibration (§7).
+  r, against the `input_scale` key count written by the calibration (§7).
 - **The sort assumes finite values.** `sorted(imp.items(), key=lambda kv: kv[1])` orders whatever
   the JSON contains; because `diag_impact.py` never writes a non-finite impact (§5.4), the
   ordering is deterministic for a file produced by that script.
@@ -470,7 +470,7 @@ source; the per-tensor stamp is what the runtime reads.
 
 ### 6.4 What is not touched
 
-Layers outside the first $r$, boundary modules, and every key the builder does not recognize are
+Layers outside the first r, boundary modules, and every key the builder does not recognize are
 copied through unchanged (`sd` is loaded from the source and only modified keys are replaced).
 A hybrid pack is therefore the INT8 pack with a subset of layers re-encoded — not a rebuild from
 scratch.
@@ -669,7 +669,7 @@ Source: `benchmark result/score_zi_nvfp4.txt`, tabulated in
 A gate run that is meant to be compared against this table must state its own seed set, attention
 mode and GEMM mode; the table itself does not pin them to SA2 or TC.
 
-| Model | Hybrid $r$ | HSWQ mean | Native mean | Δ | HSWQ bifurcated | Native bifurcated |
+| Model | Hybrid r | HSWQ mean | Native mean | Δ | HSWQ bifurcated | Native bifurcated |
 |---|---|---|---|---|---|---|
 | moodyWildMixZIBZID_v02 | 99 | **0.96546** | 0.93505 | +0.03041 | **0/20** | 1/20 |
 | moodyProMix_collectorsEdition | 100 | **0.96158** | 0.92672 | +0.03486 | **0/20** | 0/20 |
@@ -709,17 +709,17 @@ bifurcated. A 4-bit DiT at these settings drifts, and the pipeline's claim is th
 
 ---
 
-## 11. Finding $r$
+## 11. Finding r
 
-$r$ is checkpoint-specific and the quality surface is **not a single cliff**: which seeds fail
-changes with $r$, and quality can recover and fail again. The procedure is a sequential search:
+r is checkpoint-specific and the quality surface is **not a single cliff**: which seeds fail
+changes with r, and quality can recover and fail again. The procedure is a sequential search:
 
 1. Start at r90 and run the full chain (build → calibrate → gate).
-2. If it passes (mean ≥ 0.95, 0/20 bifurcated), raise $r$ by 10 and repeat. The answer is the
-   **largest $r$ that still passes**.
-3. If it fails, lower $r$ by 10 until it passes; that $r$ is the answer.
-4. Any $r$ with a single bifurcated seed is rejected even when the mean passes.
-5. Near an ambiguous boundary, sweep $r \pm 1$–$2$: passing islands exist.
+2. If it passes (mean ≥ 0.95, 0/20 bifurcated), raise r by 10 and repeat. The answer is the
+   **largest r that still passes**.
+3. If it fails, lower r by 10 until it passes; that r is the answer.
+4. Any r with a single bifurcated seed is rejected even when the mean passes.
+5. Near an ambiguous boundary, sweep r ± 1–2: passing islands exist.
 
 Reference curve for one checkpoint (`moodyProMix_collectorsEdition`, 20 seeds × 12 steps, measured
 before the SA2 option existed, so **without** SA2 acceleration — kept as the TC-vs-parity ordering
@@ -728,14 +728,14 @@ only, and re-measured in SA2 + TC before shipping). The table is the one publish
 **different run** from the `moodyProMix_collectorsEdition` row of §10 (0.96033 against 0.96158,
 and 0.91079 against 0.92672), so the two tables must not be mixed into one curve:
 
-| Pack | $r$ | mean | min | max | same-image | bifurcated | GEMM |
+| Pack | r | mean | min | max | same-image | bifurcated | GEMM |
 |---|---|---|---|---|---|---|---|
 | nv90 | 90 | 0.95852 | 0.82504 | 0.98816 | 5/20 | 0/20 | TC (W4A4) |
 | **nv100 (adopted)** | **100** | **0.96033** | **0.87123** | **0.98680** | **4/20** | **0/20** | **TC (W4A4)** |
 | native | 180 | 0.91079 | 0.59021 | 0.96337 | 0/20 | **1/20** | PARITY (W4A16) |
 
-The curve shows the shape the search has to handle: raising $r$ from 90 to 100 bought +0.0018 mean
-while the minimum rose +0.046, and the next step is where failures reappear. $r$ is chosen at the
+The curve shows the shape the search has to handle: raising r from 90 to 100 bought +0.0018 mean
+while the minimum rose +0.046, and the next step is where failures reappear. r is chosen at the
 point where the mean stops paying for the extra bytes, and the minimum (the tail a user will hit)
 is part of the decision, not a footnote.
 
@@ -833,17 +833,17 @@ $$\Delta_{\max} = \max_{i \ge 1}\big(\cos_{i-1} - \cos_i\big) > 0.05 \Rightarrow
    when the ranking should be averaged over several trajectories, and check `n_seeds` per layer
    afterwards.
 3. `gen_reverse_nvfp4.py <K> <name> <int8> <impact>` — start at r90. Read the
-   `converted {n_conv} layers to NVFP4` line; the boundary skip makes that number smaller than $r$.
+   `converted {n_conv} layers to NVFP4` line; the boundary skip makes that number smaller than r.
 4. `calib_input_scale_nvfp4.py <base> <hybrid> <calib>` — confirm the `input_scale` key count
-   equals the **converted** layer count from step 3, not $r$. `--samples` defaults to 32 and
+   equals the **converted** layer count from step 3, not r. `--samples` defaults to 32 and
    `--steps` to 4; the prompt file only sets the number of trajectories (§7.3).
 5. Gate: `zi_convrot_nvfp4_traj_compare.py --fp16 <base> --hybrid <calib> --clip_path <clip>
    --comfy_path <comfy> --tc --attention sage2 --canonical-seeds --steps 12`; read the footer to
    confirm `[HSWQ NVFP4] GEMM MODE: TC (W4A4 scaled_mm)`. A parity run prints
    `mixed/unexpected (tc_hits=0, parity_fwd=0)` in the current code (§7.4), so the TC line is the
    one to look for.
-6. If the gate fails, move $r$ by 10 and repeat from 3; reject any $r$ with a bifurcated seed.
-7. Record the adopted $r$, the mean, the minimum, the bifurcation count **and** the pack size
+6. If the gate fails, move r by 10 and repeat from 3; reject any r with a bifurcated seed.
+7. Record the adopted r, the mean, the minimum, the bifurcation count **and** the pack size
    together, plus the seed set, the attention mode and the GEMM mode. A size without a gate result,
    or a gate result without its configuration, is an incomplete record.
 8. Decode and look at the images before making any statement about picture quality.

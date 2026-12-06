@@ -39,7 +39,7 @@ pack, so §10 records the measurements that were taken and states the gate resul
 
 This pipeline builds a **4-bit hybrid** Qwen Image Edit DiT from a pack that is already
 quantized: the input is the **ConvRot INT8 pack** (every converted layer rotated and packed INT8,
-error near zero), and the builder moves the **$r$ lowest-impact layers to ConvRot W4A8 in ascending
+error near zero), and the builder moves the lowest-impact layers to ConvRot W4A8 in ascending
 order of measured trajectory impact**. The ordering comes from `diag_impact.py`, which replaces
 one layer at a time with its **true ConvRot INT8 reconstruction in the original basis** and
 records the per-step latent divergence of a full sampling trajectory; the score is the mean
@@ -240,8 +240,8 @@ $$
 when the codebook is present, and $\tfrac{7}{16}NK$ when the Lloyd-Max table is not written
 (`if codebook is not None`). For $K=3072$, $N=3072$ (the attention projections on the reference
 checkpoint) that is $\tfrac{7}{16}\cdot 9{,}437{,}184-64=4{,}128{,}640$ bytes per layer — the
-per-layer saving is fixed by the shape, so a $r$-sweep's size axis is a sum over whichever
-layers the ranking selects and is not linear in $r$.
+per-layer saving is fixed by the shape, so an r sweep's size axis is a sum over whichever
+layers the ranking selects and is not linear in r.
 
 ---
 
@@ -513,7 +513,7 @@ Measured on the JSON a one-layer run wrote (`--limit 1 --steps 2`):
 - Layers that failed to run are stored as `nan` rather than dropped (the `except` branch sets
   `imp = float("nan")`), so the key stays visible for inspection. **`nan` has no defined sort
   position**: `sorted()` over a list containing `nan` does not order it deterministically, so a
-  failed measurement can land inside the first $r$. Any candidate whose impact is not a finite
+  failed measurement can land inside the first r. Any candidate whose impact is not a finite
   number must be excluded from the conversion set before the build.
 - The JSON is **checkpoint-specific**. It is never copied between models: the ranking is a
   property of the weights, the architecture and the trajectory, and only the first survives a
@@ -533,8 +533,8 @@ ranked = [k[: -len(".weight")] if k.endswith(".weight") else k
 for L in ranked[: a.k]:
 ```
 
-Ascending sort, take the first $r$. No weighting, no threshold, no per-block quota: one scalar
-per layer, one cut. The $r$ argument is the whole control surface, which is what makes the search
+Ascending sort, take the first r. No weighting, no threshold, no per-block quota: one scalar
+per layer, one cut. The r argument is the whole control surface, which is what makes the search
 a one-dimensional sweep. Three filters apply inside the loop, and each is counted and printed:
 boundary layers (`n_skip_boundary`), layers without the ConvRot INT8 group-256 stamp
 (`n_skip_not_256`), and keys the pack does not carry. Measured on the reference pack with
@@ -628,7 +628,7 @@ the per-tensor stamp is what the runtime reads.
 
 ### 6.4 What is not touched
 
-Layers outside the first $r$, boundary modules, layers without the group-256 stamp, and every key
+Layers outside the first r, boundary modules, layers without the group-256 stamp, and every key
 the builder does not recognize are copied through unchanged (`sd` is loaded from the source and
 only modified keys are replaced). A hybrid pack is therefore the INT8 pack with a subset of layers
 re-encoded — not a rebuild from scratch. The measured key counts confirm it: the reference pack
@@ -865,30 +865,30 @@ judgement is made by decoding and looking, never from a table.
 
 ---
 
-## 11. Finding $r$
+## 11. Finding r
 
-$r$ is checkpoint-specific and the quality surface is **not a single cliff**: which seeds fail
-changes with $r$, and quality can recover and fail again. The procedure is a sequential search:
+r is checkpoint-specific and the quality surface is **not a single cliff**: which seeds fail
+changes with r, and quality can recover and fail again. The procedure is a sequential search:
 
-1. Start from a $r$ that leaves a visible INT8 remainder (the pool is 840 on the reference
+1. Start from a value of r that leaves a visible INT8 remainder (the pool is 840 on the reference
    checkpoint).
 2. Run the full chain (build → optional bias correction → gate).
-3. If it passes (mean ≥ 0.95, 0/25 bifurcated), raise $r$ and repeat. The answer is the
-   **largest $r$ that still passes**; raising $r$ buys size and costs fidelity, so the last
+3. If it passes (mean ≥ 0.95, 0/25 bifurcated), raise r and repeat. The answer is the
+   **largest r that still passes**; raising r buys size and costs fidelity, so the last
    passing point is the one to keep.
-4. If it fails, lower $r$ until it passes; that $r$ is the answer.
-5. Any $r$ with a single bifurcated seed is rejected even when the mean passes.
-6. Near an ambiguous boundary, sweep $r \pm 1$–$2$: passing islands exist.
+4. If it fails, lower r until it passes; that r is the answer.
+5. Any r with a single bifurcated seed is rejected even when the mean passes.
+6. Near an ambiguous boundary, sweep r ± 1–2: passing islands exist.
 
-$r$ equal to the ranked set converts every eligible layer and leaves no INT8 remainder; nothing
-outside the ranking is touched at any $r$.
+r equal to the ranked set converts every eligible layer and leaves no INT8 remainder; nothing
+outside the ranking is touched at any r.
 
-**The size side of the curve is not linear in $r$.** Each converted layer's saving is
+**The size side of the curve is not linear in r.** Each converted layer's saving is
 $\tfrac{7}{16}NK - 64$ bytes (§2.8), fixed by its shape, so a sweep has to be a **measured**
-sweep: the pack at each $r$ is built and its size read from the file.
+sweep: the pack at each value of r is built and its size read from the file.
 
 **The quality side of the curve needs the base checkpoint.** The gate compares the pack against
-the bfloat16 DiT, so a $r$ curve is a trajectory measurement and cannot be produced without the
+the bfloat16 DiT, so an r curve is a trajectory measurement and cannot be produced without the
 base checkpoint and the text encoder.
 
 ---
@@ -1004,7 +1004,7 @@ $$\text{saving}(N,K)=(NK+4N)-\left(\tfrac{NK}{2}+\tfrac{NK}{16}+4N+64\right)=\tf
 2. `Qwen_Image/diag_impact.py <base> impact/impact_<stem>.json --artifact <int8> --clip_path
    <qwen2.5-vl-7b> --comfy_path <ComfyUI>` — never reuse another model's file, never use
    `--limit` for a ranking.
-3. `Qwen_Image/gen_reverse_w4a8.py <K> <name> <int8> <impact>` — start from a $r$ that leaves a
+3. `Qwen_Image/gen_reverse_w4a8.py <K> <name> <int8> <impact>` — start from a value of r that leaves a
    visible INT8 remainder (the pool is 840 on the reference checkpoint).
 4. Optional Card 1: add `--bias_correction --fp16 <base> --calib_file <prompts> --clip_path
    <qwen2.5-vl-7b> --comfy_path <ComfyUI> --num_calib_samples 32 --num_inference_steps 25`;
@@ -1012,8 +1012,8 @@ $$\text{saving}(N,K)=(NK+4N)-\left(\tfrac{NK}{2}+\tfrac{NK}{16}+4N+64\right)=\tf
 5. Gate: `benchmark/qwen_image_edit_w4a8_traj_compare.py --fp16 <base> --w4a8 <hybrid> --clip_path
    <qwen2.5-vl-7b> --comfy_path <ComfyUI> --steps 25 --cfg 2.5`; read the summary block for mean,
    min, same-image and bifurcated counts (this comparator prints no GATE footer).
-6. If the gate fails, move $r$ and repeat from 3; reject any $r$ with a bifurcated seed.
-7. Record the adopted $r$, the mean, the minimum, the bifurcation count **and** the pack size
+6. If the gate fails, move r and repeat from 3; reject any r with a bifurcated seed.
+7. Record the adopted r, the mean, the minimum, the bifurcation count **and** the pack size
    together. A size without a gate result, or a gate result without a size, is an incomplete
    record.
 8. Decode and look at the images before making any statement about picture quality.
