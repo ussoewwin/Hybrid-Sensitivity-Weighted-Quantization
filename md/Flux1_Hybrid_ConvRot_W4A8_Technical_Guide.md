@@ -36,7 +36,7 @@ and states, for each, the measured value it produces. Every later section is a c
 
 This pipeline builds a **4-bit hybrid** FLUX.1 DiT from a pack that is already quantized:
 the input is the **ConvRot INT8 pack** (every converted layer rotated and packed INT8, error
-near zero), and the builder moves the **$K$ lowest-impact layers to ConvRot W4A8 in ascending
+near zero), and the builder moves the **$r$ lowest-impact layers to ConvRot W4A8 in ascending
 order of measured trajectory impact**. The ordering comes from `diag_impact.py`, which replaces
 one layer at a time with its **true ConvRot INT8 reconstruction in the original basis** and
 records the per-step latent divergence of a full sampling trajectory; the score is the mean
@@ -48,7 +48,7 @@ boundary layers in the source dtype. ComfyUI core reads the `asym_w4a8_int8` lay
 pack sidecars, so the file loads in **Load Diffusion Model** / **UNetLoader**; the HSWQ loader
 is needed only when a **LoRA** has to be applied, because 16 code levels round a LoRA delta
 away and the loader adds it as a factorised residual after the GEMM. Measured on one FLUX.1
-checkpoint at $K = 170$ over the deterministic 25-seed gate, the hybrid reaches a **mean final
+checkpoint at r170 over the deterministic 25-seed gate, the hybrid reaches a **mean final
 trajectory cosine of 0.95388 against 0.93005 for the native all-W4A8 pack**, with **0/25
 bifurcated seeds against 1/25** and a mean final latent MSE of **1.0566 against 1.7803** (about
 41 % lower error). The measured pack is **8,989,783,965 bytes (8.990 GB / 8.372 GiB)** on disk,
@@ -68,8 +68,8 @@ against **11,917,004,917 bytes (11.917 GB)** for the same-architecture all-INT8 
 | **pristine run $x_{\text{ref}}$** | The trajectory run of the **unquantized FP16 base**. The INT8 pack is the *build* input; the measurement's zero point is the FP16 model. |
 | **perturbed run $x_t(l)$** | The trajectory run where candidate $l$'s FP16 weight is replaced by its ConvRot INT8 reconstruction in the original basis, every other layer left at FP16. |
 | **trajectory impact $\text{impact}(l)$** | $\dfrac{1}{T}\sum_{t=1}^{T}\dfrac{\lVert x_t(l) - x_{\text{ref},t}\rVert_F^2}{\lVert x_{\text{ref},t}\rVert_F^2}$ — the mean over the recorded steps, per seed; the JSON stores the mean over seeds (§2.10). |
-| **reverse order** | Candidates sorted **ascending** by $\text{impact}(l)$; the builder takes the first $K$ as conversion candidates (boundary modules and non-256-group layers inside them are then skipped and are **not** back-filled, §4, §6.1). |
-| **$K$** | How many lowest-impact layers enter the conversion loop. A per-checkpoint search value, not a method constant. The converted count is $\le K$ because of the two skips. |
+| **reverse order** | Candidates sorted **ascending** by $\text{impact}(l)$; the builder takes the first $r$ as conversion candidates (boundary modules and non-256-group layers inside them are then skipped and are **not** back-filled, §4, §6.1). |
+| **$r$** | How many lowest-impact layers enter the conversion loop — the number the run tag carries (`r170` = 170 layers). A per-checkpoint search value, not a method constant. The converted count is $\le r$ because of the two skips. |
 | **boundary layer** | A module excluded from the **W4A8** conversion regardless of its rank: `img_in`, `txt_in`, `time_in`, `vector_in`, `guidance_in`, `final_layer`, `distilled_guidance_layer`, and anything containing `.img_mod`, `.txt_mod`, `.modulation`, `adaLN` or `norm`. In the pack it is ConvRot INT8, not base dtype (§4.3). |
 | **native W4A8** | Every eligible 2-D Linear converted to `asym_w4a8_int8` with no protected layers — the comparison baseline. "native" is used repo-wide in the sense of plain compression without hswq. |
 | **W4A8** | `asym_w4a8_int8`: 4-bit codebook indices with a per-group (16) relative scale, a per-out-channel scale and a 16-entry codebook, applied to the weight rotated for ConvRot group size 256 (§2.6). |
@@ -145,7 +145,7 @@ Replacing an INT8 layer of shape `(N, K)` by a W4A8 layer saves
 
 $$\Delta(N, K) = N K - \left(\frac{N K}{2} + \frac{N K}{16} + 4 N + 64\right) = \frac{7}{16} N K - 4 N - 64 \quad\text{bytes}$$
 
-Measured on the 64×512 layer: 32,768 bytes of INT8 against 18,752 bytes of W4A8 storage, a saving of 14,016 bytes, which is the formula's value. The saving is a function of the layer shape only, so the byte cost of the next $K$ depends on which layer the ranking puts next (§11).
+Measured on the 64×512 layer: 32,768 bytes of INT8 against 18,752 bytes of W4A8 storage, a saving of 14,016 bytes, which is the formula's value. The saving is a function of the layer shape only, so the byte cost of the next $r$ depends on which layer the ranking puts next (§11).
 
 ### 2.8 The Card 1 bias fold
 
@@ -465,12 +465,12 @@ ranked = [k[: -len(".weight")] if k.endswith(".weight") else k
 for L in ranked[: a.k]:
 ```
 
-Ascending sort, take the first $K$. No weighting, no threshold, no per-block quota: one scalar
-per layer, one cut. The $K$ argument is the whole control surface, which is what makes the search
+Ascending sort, take the first $r$. No weighting, no threshold, no per-block quota: one scalar
+per layer, one cut. The $r$ argument is the whole control surface, which is what makes the search
 a one-dimensional sweep. Three filters apply inside the loop, and each is counted and printed:
 boundary layers (`n_skip_boundary`), layers without the ConvRot INT8 group-256 stamp
 (`n_skip_not_256`), and keys the pack does not carry (not counted; `continue`). **None of the
-skips back-fills**, so the converted count is $\le K$; the log prints the real count as
+skips back-fills**, so the converted count is $\le r$; the log prints the real count as
 `converted {n_conv} layers to W4A8 (skipped boundary=..., non-256-group=...)`. The prefix is not
 probed from a signature here: it is `model.diffusion_model.` when any key starts with it and the
 empty string otherwise, and each key is tried as `prefix + L_stripped + ".weight"` first and as
@@ -552,7 +552,7 @@ the per-tensor stamp is what the runtime reads.
 
 ### 6.4 What is not touched
 
-Layers outside the first $K$, boundary modules, layers without the group-256 stamp, and every key
+Layers outside the first $r$, boundary modules, layers without the group-256 stamp, and every key
 the builder does not recognize are copied through unchanged (`sd` is loaded from the source and
 only modified keys are replaced). A hybrid pack is therefore the INT8 pack with a subset of layers
 re-encoded — not a rebuild from scratch. The measured artifact confirms the copy-through: the 144
@@ -748,7 +748,7 @@ document follows the first one.
 | Comparator | the file header reads `Deterministic per-step latent trajectory divergence (FP16 vs ConvRot W4A8)`, which is the header `benchmark/flux1_convrot_w4a8_traj_compare.py` prints |
 | Attention | not recorded; the comparator has no attention option, so the run used stock attention |
 
-| Model | Hybrid $K$ | HSWQ mean | Native mean | Δ | HSWQ bifurcated | Native bifurcated |
+| Model | Hybrid $r$ | HSWQ mean | Native mean | Δ | HSWQ bifurcated | Native bifurcated |
 |---|---|---|---|---|---|---|
 | F1D_unlockV3.1on | 170 | **0.95388** | 0.93005 | +0.02383 | **0/25** | 1/25 |
 
@@ -795,39 +795,39 @@ What the table supports, and what it does not:
 
 ---
 
-## 11. Finding $K$
+## 11. Finding $r$
 
-$K$ is checkpoint-specific and the quality surface is **not a single cliff**: which seeds fail
-changes with $K$, and quality can recover and fail again. The procedure is a sequential search:
+$r$ is checkpoint-specific and the quality surface is **not a single cliff**: which seeds fail
+changes with $r$, and quality can recover and fail again. The procedure is a sequential search:
 
-1. Start from a $K$ that leaves a visible INT8 remainder (the measured run uses $K = 170$ of a
+1. Start from a $r$ that leaves a visible INT8 remainder (the measured run uses r170 of a
    228-layer ranking, so 170 of 228 converted layers become W4A8 and 58 stay ConvRot INT8).
 2. Run the full chain (build → optional bias correction → gate).
-3. If it passes (mean ≥ 0.95, 0/25 bifurcated), raise $K$ and repeat. The answer is the
-   **largest $K$ that still passes**; raising $K$ buys size and costs fidelity, so the last
+3. If it passes (mean ≥ 0.95, 0/25 bifurcated), raise $r$ and repeat. The answer is the
+   **largest $r$ that still passes**; raising $r$ buys size and costs fidelity, so the last
    passing point is the one to keep.
-4. If it fails, lower $K$ until it passes; that $K$ is the answer.
-5. Any $K$ with a single bifurcated seed is rejected even when the mean passes.
-6. Near an ambiguous boundary, sweep $K \pm 1$–$2$: passing islands exist.
+4. If it fails, lower $r$ until it passes; that $r$ is the answer.
+5. Any $r$ with a single bifurcated seed is rejected even when the mean passes.
+6. Near an ambiguous boundary, sweep $r \pm 1$–$2$: passing islands exist.
 
-$K$ equal to the ranked set converts every eligible layer and leaves no INT8 remainder; nothing
-outside the ranking is touched at any $K$.
+$r$ equal to the ranked set converts every eligible layer and leaves no INT8 remainder; nothing
+outside the ranking is touched at any $r$.
 
-**The size side of the curve is measured, and it is not linear in $K$.** Each W4A8 layer replaces an
+**The size side of the curve is measured, and it is not linear in $r$.** Each W4A8 layer replaces an
 INT8 layer of the same shape, and the saving is fixed by that shape: $N\cdot K$ bytes of INT8
 weight become $N\cdot K/2$ nibble-packed bytes plus $N\cdot K/16$ fp8 group scales plus $N$ fp32
 channel scales and a 16-entry codebook, so the saving is $\frac{7}{16}NK + 4N + 64$ bytes. Measured
 over the 170 layers of the r170 pack, the saving ranges from **4,128,704** bytes
 (`double_blocks.1.img_attn.proj`, 3072x1536) to **28,901,312** bytes
 (`single_blocks.9.linear1`, 21504x1536), mean **17,219,327**. A sweep therefore has to be a
-**measured** sweep: the pack at each $K$ is built and its size read from the file, because the
-per-layer savings differ by a factor of seven and the byte cost of the next $K$ depends on which
+**measured** sweep: the pack at each $r$ is built and its size read from the file, because the
+per-layer savings differ by a factor of seven and the byte cost of the next $r$ depends on which
 layer the ranking puts next.
 
 **The quality side of the curve needs the FP16 source.** The gate compares the pack against the
-FP16 DiT, so a $K$ curve is a trajectory measurement and cannot be produced without the FP16
+FP16 DiT, so a $r$ curve is a trajectory measurement and cannot be produced without the FP16
 checkpoint and the FP16 text encoders. `benchmark/run_flux1_w4a8_k_sweep.ps1` runs the whole chain
-for a list of $K$ values — build the pack, run the 25-seed gate, record the file size and the
+for a list of $r$ values — build the pack, run the 25-seed gate, record the file size and the
 gate numbers — and `benchmark/build_flux1_w4a8_sweep_md.py` renders the rows as the benchmark
 table:
 
@@ -839,9 +839,9 @@ powershell -File benchmark/run_flux1_w4a8_k_sweep.ps1 `
   -Ks "100,130,160,170,190,220" -OutDir "<out-dir>"
 ```
 
-The sweep writes one CSV row per $K$ (pack path, pack size in bytes, mean, min, max, same-image
+The sweep writes one CSV row per $r$ (pack path, pack size in bytes, mean, min, max, same-image
 count, bifurcation count) and one markdown table, and the comparator's own `PROTOCOL` block lands
-in each per-$K$ log, so a swept curve carries its conditions as well as its numbers.
+in each per-$r$ log, so a swept curve carries its conditions as well as its numbers.
 
 ---
 
@@ -910,7 +910,7 @@ $$W_{\text{rot}} = W H^\top,\quad x' = x H,\quad y = x' W_{\text{rot}}^\top = x 
 
 $$\Delta(N,K) = N K - \left(\tfrac{N K}{2} + \tfrac{N K}{16} + 4 N + 64\right) = \tfrac{7}{16} N K - 4 N - 64$$
 
-$$\text{order} = \operatorname{argsort}_{\uparrow}\,\overline{\text{impact}}(l), \qquad \text{candidates} = \text{order}[0:K], \qquad \text{converted} = \text{candidates} \setminus (\text{boundary} \cup \text{non-256}), \quad |\text{converted}| \le K$$
+$$\text{order} = \operatorname{argsort}_{\uparrow}\,\overline{\text{impact}}(l), \qquad \text{candidates} = \text{order}[0:r], \qquad \text{converted} = \text{candidates} \setminus (\text{boundary} \cup \text{non-256}), \quad |\text{converted}| \le r$$
 
 $$\Delta\text{bias} = (W_q - W)\,E[x], \qquad \text{gate} = \left[\,\overline{\cos_T} \ge 0.95\,\right] \wedge \left[\,\#\{\text{bifurcated}\} = 0\,\right] \qquad\text{(operator-applied; the script prints no verdict)}$$
 
@@ -931,7 +931,7 @@ $$\Delta_{\max} = \max_{i \ge 1}\big(\cos_{i-1} - \cos_i\big) > 0.05 \Rightarrow
 | `native_convert_w4a8_flux.py` | the all-W4A8 comparison pack; the routing rule is in its header docstring |
 | `flux1_convrot_w4a8_traj_compare.py --fp16 --w4a8 --clip_path --clip_l_path --comfy_path` | the 25-seed gate; `--seeds` defaults to the gate set, `--steps` defaults to 25, and the run prints its `PROTOCOL` block before any model load |
 | `comfy/ops.py` grouped-int8 branch | decodes `asym_w4a8_int8`; the pack's reader |
-| `benchmark/run_flux1_w4a8_k_sweep.ps1` | the $K$ sweep: build, gate, record size and gate numbers per $K$ |
+| `benchmark/run_flux1_w4a8_k_sweep.ps1` | the $r$ sweep: build, gate, record size and gate numbers per $r$ |
 | `benchmark/build_flux1_w4a8_sweep_md.py` | renders the sweep CSV as the benchmark table |
 | the measured pack's own header | the layer set, the format of every layer and every byte of it |
 | `ComfyUI-HSWQ-Loader-and-Tools` `nodes/flux1 convrot w4a8` | LoRA residual + hybrid arming + shape guard |
@@ -946,8 +946,8 @@ $$\Delta_{\max} = \max_{i \ge 1}\big(\cos_{i-1} - \cos_i\big) > 0.05 \Rightarrow
    --clip_l_path <clip_l> --comfy_path <ComfyUI>` — never reuse another model's file. `--steps`
    defaults to 25 and `--seed` to `42`; pass a seed list when the ranking should be averaged over
    several trajectories, and check `n_seeds` per layer afterwards.
-3. `Flux1/gen_reverse_w4a8.py <K> <name> <int8> <impact>` — start from a $K$ that leaves a visible
-   INT8 remainder; the measured run uses $K = 170$ of 228. Read the
+3. `Flux1/gen_reverse_w4a8.py <K> <name> <int8> <impact>` — start from a $r$ that leaves a visible
+   INT8 remainder; the measured run uses r170 of 228. Read the
    `converted {n_conv} layers to W4A8 (skipped boundary=..., non-256-group=...)` line; neither skip
    back-fills, so that number is the one to carry into step 4.
 4. Optional Card 1: add `--bias_correction --fp16 <base> --calib_file <prompts> --clip_path <t5xxl>
@@ -958,8 +958,8 @@ $$\Delta_{\max} = \max_{i \ge 1}\big(\cos_{i-1} - \cos_i\big) > 0.05 \Rightarrow
    --clip_path <t5xxl> --clip_l_path <clip_l> --comfy_path <ComfyUI> --steps 25`; read the
    `PROTOCOL` block for the conditions, then the footer for mean, min, same-image and bifurcated
    counts. The script prints no PASS/FAIL line; apply the rule of §9.3 yourself.
-6. If the gate fails, move $K$ and repeat from 3; reject any $K$ with a bifurcated seed.
-7. Record the adopted $K$, the mean, the minimum, the bifurcation count **and** the pack size
+6. If the gate fails, move $r$ and repeat from 3; reject any $r$ with a bifurcated seed.
+7. Record the adopted $r$, the mean, the minimum, the bifurcation count **and** the pack size
    together, plus the step count, resolution, cfg, sampler and scheduler from the `PROTOCOL`
    block. A size without a gate result, or a gate result without its configuration, is an
    incomplete record.
