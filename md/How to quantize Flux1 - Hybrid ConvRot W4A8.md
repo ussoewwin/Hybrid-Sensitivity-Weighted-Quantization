@@ -135,7 +135,7 @@ A hybrid file therefore holds three layer kinds:
 
 | Layer kind | Format | Which layers |
 |---|---|---|
-| W4A8 | `asym_w4a8_int8` (4-bit codes, INT8 activations) | the K lowest-impact layers of the ranking |
+| W4A8 | `asym_w4a8_int8` (4-bit codes, INT8 activations) | the lowest-impact layers of the ranking, as many as the run converts (r170 = 170 layers) |
 | ConvRot INT8 protect | `int8_tensorwise` + `convrot` | the remaining converted layers |
 | Base dtype | source dtype, untouched | boundary layers (`img_in` / `txt_in` / `vector_in` / `time_in` / `guidance_in` / `final_layer` / `*_mod` / `modulation` / `norm`) |
 
@@ -182,12 +182,12 @@ python Flux1/diag_impact.py \
 - One pristine trajectory plus one trajectory per measured layer; the run is long by design.
 - The JSON is checkpoint-specific - never reuse another model's impact file.
 
-## Step 2 - Convert the K lowest-impact layers to W4A8
+## Step 2 - Convert the lowest-impact layers to W4A8
 
-`K` counts the lowest-impact layers moved to W4A8. `K` equal to the ranked set converts every
-eligible layer; nothing outside the ranking is touched. The example below uses **K = 170** on
-the 228-layer FLUX.1 ranking (170 of 228 converted layers become W4A8, the other 58 stay
-ConvRot INT8).
+r counts the lowest-impact layers moved to W4A8 — the figure the run tag carries. r equal to the
+ranked set converts every eligible layer; nothing outside the ranking is touched. The example below
+uses **r170** on the 228-layer FLUX.1 ranking (170 of 228 converted layers become W4A8, the other 58
+stay ConvRot INT8).
 
 ```bash
 python Flux1/gen_reverse_w4a8.py 170 \
