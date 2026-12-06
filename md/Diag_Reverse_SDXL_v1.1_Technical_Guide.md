@@ -36,13 +36,13 @@ replacement for it. The selector (calibration with **Dual Monitor hooks**, **wei
 V4**, **full SVD**, the **300 MiB payload budget** and the key-pattern veto) still decides which layers
 are protected and stay at FP16; that decision is the **V3.1 predicate**. The reverse step then measures
 every layer the predicate left in the **pool** with a fixed-seed denoising trajectory, ranks them by
-the drift that their own ConvRot-INT8 reconstruction causes, and converts the **K lowest-impact pool
+the drift that their own ConvRot-INT8 reconstruction causes, and converts the **k lowest-impact pool
 layers to ConvRot INT8 in ascending impact order** — **every other layer, including the whole protected
 set, stays at FP16** with the original dtype and size. The predicate supplies a **static** protection
 from weight/activation statistics; the reverse step supplies the **dynamic** criterion (measured
 trajectory propagation) for the remaining pool. The ranking is only trustworthy in the **low-error
 regime**, where the interaction terms of the sampling map are negligible — which is why the conversion
-is committed in ascending order and why the boundary of usability (the largest `K` that still passes)
+is committed in ascending order and why the boundary of usability (the largest `k` that still passes)
 is **measured, never extrapolated**.
 
 ## 2. Mathematical foundations
@@ -56,9 +56,9 @@ the definition and this section derives what the code computes.
 |---|---|
 | **candidate** | a ConvRot-eligible `Linear`/`Conv2d` of the base checkpoint (boundary layers excluded) — §4 |
 | **pool** | the candidates that remain after the V3.1 predicate has protected its layers (with `--artifact v31`) — §6 |
-| **protected set** | layers kept at FP16: the V3.1 predicate's set ∪ the pool layers above the K cutoff ∪ all non-matmul tensors |
-| **`K`** | how many ranked pool entries the converter is asked to convert (a count, not a byte budget) |
-| **converted** | layers actually written as ConvRot INT8 (≤ `K`: skips do not convert) |
+| **protected set** | layers kept at FP16: the V3.1 predicate's set ∪ the pool layers above the k cutoff ∪ all non-matmul tensors |
+| **`k`** | how many ranked pool entries the converter is asked to convert (a count, not a byte budget) |
+| **converted** | layers actually written as ConvRot INT8 (≤ `k`: skips do not convert) |
 | **impact(l)** | the trajectory divergence caused by quantizing layer `l` alone — §5 |
 | **gate** | the deterministic 25-seed latent-trajectory comparison — §8 |
 | $W\in\mathbb{R}^{N\times K}$ | one Linear's base weight (out-features $N$, in-features $K$) |
@@ -271,8 +271,8 @@ Measured evidence for keeping both parts (reference checkpoint, 25-seed gate):
   500 MiB lowers the 25-seed mean into the **0.92** range (the budget starts protecting the wrong
   layers), and
 * a pure dynamic selection over the whole candidate set (no static protection) already drops below
-  0.96 at `K ≈ 570–590`, whereas the combination (static 300 MiB protection + dynamic selection of the
-  pool) holds **0.96241** at `K = 670` (bias correction on).
+  0.96 at `k ≈ 570–590`, whereas the combination (static 300 MiB protection + dynamic selection of the
+  pool) holds **0.96241** at `k = 670` (bias correction on).
 
 Two operational consequences follow, and both are contracts rather than suggestions:
 
@@ -403,8 +403,8 @@ of §2.3. The ranking is used only to order layers; the gate (§10) measures the
 
 `impact(l)` is a function of the trajectory, so **the number of denoising steps changes the ranking**.
 Measured on the reference checkpoint: a ranking measured with a 25-step trajectory and one measured
-with a 4-step trajectory select **different layer sets at the same `K`**, and the disagreement
-concentrates at the `K` boundary. Consequently:
+with a 4-step trajectory select **different layer sets at the same `k`**, and the disagreement
+concentrates at the `k` boundary. Consequently:
 
 * fix `--steps` for the whole production line (`--steps 25`);
 * never compare artifacts whose rankings were measured with different `--steps`, **and never expect
@@ -438,7 +438,7 @@ weights and scales are **byte-identical** across machines.
   per-seed rank.
 * `seed_rank_correlation` records the Spearman ρ of the per-layer impact vectors between every pair of
   seeds (`rho_min`, `rho_mean`): a low ρ means the ranking is seed-sensitive and a single-seed ranking
-  should not be trusted at the `K` boundary.
+  should not be trusted at the `k` boundary.
 * `x_ref_norm` is `‖x_ref,last‖²_F` — the denominator reference for the last step.
 * Keys are `named_modules()` names **without** the `model.` prefix (i.e. `diffusion_model.*`). Ascending
   order = safest to convert. Progress prints every `--progress-every` layers (default 25:
@@ -530,9 +530,9 @@ reused (`--reuse-pack` is passed automatically) — delete the pack to force a r
 
 1. Read `<impact>.json`, sort the entries by value **ascending** (lowest impact first), drop `NaN`
    entries, strip a trailing `.weight` from the key. Log: `ranked layers available: <N>`,
-   `converting: min(K, N) layer(s)`.
-2. `K` is a **count of ranked entries**: `K = all` requests the whole pool. Entries that do not convert
-   (see 7.2) do not consume a slot, so the final `converted:` count is `≤ K`.
+   `converting: min(k, N) layer(s)`.
+2. `k` is a **count of ranked entries**: `k = all` requests the whole pool. Entries that do not convert
+   (see 7.2) do not consume a slot, so the final `converted:` count is `≤ k`.
 3. Load the base checkpoint via `safetensors.safe_open` into an in-memory dict `sd` (all tensors;
    RAM ≥ 1× file size). The `plan` is built in a single up-front pass over `ranked[:k_req]`.
 4. Resolve each diag module name to the checkpoint module key (`module_to_sd_key`): try
@@ -596,11 +596,11 @@ because skips make them differ.
 
 Reference checkpoint: base **6.94 GB** (decimal) / 6.46 GiB. A converted layer drops roughly
 **3.1 MB** on average — §2.9's $NK-4N$ bytes for a Linear, one byte per weight element. Measured
-before the embedded VAE was removed (v2.3.7): `K = 670` → **4,875,339,410 B
+before the embedded VAE was removed (v2.3.7): `k = 670` → **4,875,339,410 B
 (4.88 GB / 4.54 GiB)**. The pack is now about **0.16 GB** smaller than that (the embedded VAE is no
 longer written: `first_stage_model.*` is deleted before `save_file`); measured after the change:
-`K = 597` → **4,923,161,506 B (4.92 GB / 4.59 GiB)**.
-Because `K` counts layers and not bytes, two artifacts with the same `K` can differ in size — the
+`k = 597` → **4,923,161,506 B (4.92 GB / 4.59 GiB)**.
+Because `k` counts layers and not bytes, two artifacts with the same `k` can differ in size — the
 size difference is exactly the difference in the *identity* of the converted layers.
 
 ### 7.6 CLI
@@ -655,7 +655,7 @@ Verification line: `bias correction: applied=<N>, no_bias=<N>, no_act=<N>`. Expe
 `no_act = 0`; a non-zero `no_act` means the hooks never reached those layers (usually a module-name
 mapping error) and the file is byte-equivalent to the uncorrected one. Bias correction is
 **model-dependent** — measure both variants with the gate before shipping. For the reference
-checkpoint: `K = 670`, bias on → `applied = 274`.
+checkpoint: `k = 670`, bias on → `applied = 274`.
 
 ## 9. The precision reserve (what stays at FP16)
 
@@ -665,13 +665,13 @@ structural exclusions:
 1. the **boundary** layers of §4.1, and
 2. every tensor that is not a convertible matmul weight (norms, biases, embedders, …).
 
-A pool layer that is not among the K lowest-impact entries keeps its original precision. Together with
+A pool layer that is not among the k lowest-impact entries keeps its original precision. Together with
 the V3.1 protection this is the "precision reserve" that makes a reverse hybrid score above a uniform
 INT8 pack at the same size.
 
 **Measured invariant (reference checkpoint).** The predicate's protection is the pack's FP16 matmul
 set: **77 layers** (73 non-boundary candidates + 4 boundary: `input_blocks.0.0`, `out.2`,
-`label_emb.0.0`, `label_emb.0.2`). In the hybrids this pipeline produced (verified at `K = 670`), all 77
+`label_emb.0.0`, `label_emb.0.2`). In the hybrids this pipeline produced (verified at `k = 670`), all 77
 stayed FP16 with weights **byte-identical to the base**, and **0** protected layers were converted. The
 protection is structural, not coincidental: the pool excludes them.
 
@@ -744,9 +744,9 @@ into a different attractor basin, producing a different picture entirely (not gr
 
 A model that fails either criterion is rejected.
 
-**Finding `K`:** search sequentially (±10, one process at a time). The answer is the **largest `K` that
-still passes**; any `K` with a bifurcated seed is rejected even if the mean passes. If a size cap
-applies, quality degrades monotonically in `K`, so the cap must be compatible with a passing `K` — or
+**Finding `k`:** search sequentially (±10, one process at a time). The answer is the **largest `k` that
+still passes**; any `k` with a bifurcated seed is rejected even if the mean passes. If a size cap
+applies, quality degrades monotonically in `k`, so the cap must be compatible with a passing `k` — or
 it is not achievable with this method for that checkpoint.
 
 ### 10.6 CLI
@@ -777,7 +777,7 @@ it is not achievable with this method for that checkpoint.
 |---|---|---|
 | A. SELECT | `build_protect_list_sdxl.py` | `--reuse-protect` and the protect list already exists |
 | B. IMPACT | `diag_impact_sdxl.py --protect_list <list>` | the impact JSON already exists (override: `--force-impact`) |
-| C. CONVERT | `gen_reverse_int8_sdxl.py` with `K = candidates − protected` | — |
+| C. CONVERT | `gen_reverse_int8_sdxl.py` with `k = candidates − protected` | — |
 | D. GATE | `sdxl_int8_traj_compare.py` | `--gate` not given |
 
 Key defaults: `--steps 25` (diag trajectory), `--seed 42`, `--gate-steps 25` (gate trajectory).
@@ -791,10 +791,10 @@ With `--legacy-gen`, stage C uses `gen_reverse_int8_sdxl_v1.1.py` instead.
 |---|---|---|---|---|---|
 | FP16 baseline | — | — | 6.94 GB | 1.000 (identity) | — |
 | native ConvRot INT8 (all convertible layers) | all | — | — | 0.93874 | 0/25 |
-| reverse hybrid v1.1, `K = 670` (pool 715, 25-step ranking) | 670 | on | 4,875,339,410 B (4.54 GiB) — measured before the embedded-VAE removal (v2.3.7) | **0.96241** | 0/25 |
+| reverse hybrid v1.1, `k = 670` (pool 715, 25-step ranking) | 670 | on | 4,875,339,410 B (4.54 GiB) — measured before the embedded-VAE removal (v2.3.7) | **0.96241** | 0/25 |
 
 Every number is **checkpoint- and condition-specific** and must be re-measured after any change of
-checkpoint, candidate set, `K`, ranking conditions or bias-correction setting. Per-model tables:
+checkpoint, candidate set, `k`, ranking conditions or bias-correction setting. Per-model tables:
 `benchmark result/benchmark_sdxl_int8.md`.
 
 ## 13. End-to-end function map (SDXL)
@@ -839,18 +839,18 @@ checkpoint, candidate set, `K`, ranking conditions or bias-correction setting. P
 | Mistake | Why it is wrong |
 |---|---|
 | Deriving the pool from **another model's** artifact | The pool may only come from the predicate run on the same checkpoint (`--artifact v31`). Another model's layer list excludes layers silently and makes the ranking describe a different model; it is also an unauthorized dependency |
-| Reporting a ranking/artifact measured with a different `--steps` as comparable | The ranking is a function of the trajectory; different step counts (and different machines) select different layer sets at the same `K` (§5.4) |
+| Reporting a ranking/artifact measured with a different `--steps` as comparable | The ranking is a function of the trajectory; different step counts (and different machines) select different layer sets at the same `k` (§5.4) |
 | Expecting two runs on different machines to be byte-identical | The trajectory diverges numerically across GPUs/backends; only the conversion is machine-independent once the layer set is fixed |
 | Using a hand-rolled `σ ∈ [0,1]` Euler loop for SDXL | That is a flow-matching schedule; it bypasses `model_sampling` / `calculate_input` and does not match the production trajectory. Use the production sampler |
 | Mapping module names as `model.diffusion_model.*` when the model exposes `diffusion_model.*` | Hooks silently never fire (calibration collects nothing → `no_act > 0` → the artifact is byte-equivalent to the uncorrected one) |
 | Un-rotating the weight before injection or before writing | The shipped artifact stores **rotated** weights and the runtime rotates the activation online; an inverse rotation models a different layer (§2.3, §2.6) |
 | Contracting the error with the **unrotated** activation mean | Error and mean must share a basis: $E[(x\mathcal H)\varepsilon_{\text{rot}}^{\top}]=\mu_{\text{rot}}^{\top}\varepsilon_{\text{rot}}^{\top}$ pairs a rotated matrix with a rotated vector; the unrotated mean computes a different inner product (§2.7) |
-| Treating `K` as a byte budget | `K` counts ranked entries; skips and the layers' individual sizes decide the file size (§2.9) |
+| Treating `k` as a byte budget | `k` counts ranked entries; skips and the layers' individual sizes decide the file size (§2.9) |
 | Reusing a stale V3.1 pack | With `--artifact v31` an existing pack at the expected path is reused automatically; a stale pack silently defines the pool. Delete it to re-run the selector |
 | Decoding images and reporting SSIM as the gate | The gate is the latent trajectory comparison; SSIM hides bifurcation |
 | Reporting a size or score that was not measured, or that belongs to a different candidate set | Rankings, sizes and scores are checkpoint- and condition-specific |
 | Concluding from a few seeds | Small seed counts are noisy; always run the full 25-seed set on a quiet GPU |
-| Extrapolating the usable `K` across checkpoints | The cliff is a property of the checkpoint; it is found by **measurement** |
+| Extrapolating the usable `k` across checkpoints | The cliff is a property of the checkpoint; it is found by **measurement** |
 
 ## 16. Reference-checkpoint notes
 
