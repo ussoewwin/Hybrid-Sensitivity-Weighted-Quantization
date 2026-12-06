@@ -7,7 +7,7 @@ not a replacement for it. The selector's protection pipeline stays as it is (cal
 **Dual Monitor hooks**, **weighted-histogram MSE V4**, **full SVD**, the **300 MiB payload budget** and
 the key-pattern veto) and it still decides which layers are protected and stay at FP16. What the
 reverse step adds is the selection inside the pool the selector leaves: the **diag** step measures the
-trajectory impact of every remaining pool layer (Step 1), and the converter turns the **K lowest-impact
+trajectory impact of every remaining pool layer (Step 1), and the converter turns the **k lowest-impact
 pool layers into ConvRot INT8 in ascending impact order**, while **every other layer is kept at FP16**
 (the original dtype and size) — the selector-protected layers included.
 
@@ -38,7 +38,7 @@ Validation is done with the deterministic 25-seed latent-trajectory comparison
 (`benchmark/sdxl_int8_traj_compare.py`): identical noise per seed for both models, per-step latent
 cosine, bifurcation detection. The production gate is **cosine mean ≥ 0.95 and 0/25 bifurcated**.
 
-Scores are **checkpoint-specific**: the impact ranking, `K`, and the trajectory numbers must be
+Scores are **checkpoint-specific**: the impact ranking, `k`, and the trajectory numbers must be
 re-measured for every model and are **not transferable**.
 
 ---
@@ -135,13 +135,13 @@ that already contains the repository folder name resolves to a doubled path and 
   │              --num_calib_samples 32 --num_inference_steps 25 --steps 25 --seed 42
   ▼        (json lands in <repo>/impact/; also writes protect_<stem>.json and the Step-1 repro pack)
 <impact>.json  (pool only: 715 layers on the reference checkpoint = 788 eligible − 73 protected)
-  │ Step 2: sdxl/gen_reverse_int8_sdxl_v1.1.py <K> "<hybrid>" "<base>" "<impact>.json" \
+  │ Step 2: sdxl/gen_reverse_int8_sdxl_v1.1.py <k> "<hybrid>" "<base>" "<impact>.json" \
   │              --bias_correction --calib_file "<prompts>" --comfy_path "<comfy_path>"
   ▼
-<hybrid>  (K lowest-impact pool layers → ConvRot INT8, everything else stays FP16)
+<hybrid>  (k lowest-impact pool layers → ConvRot INT8, everything else stays FP16)
   │ Step 3: benchmark/sdxl_int8_traj_compare.py --fp16 "<base>" --int8 "<hybrid>" --steps 25  (25 fixed seeds)
   ▼
-PASS iff final-cosine mean ≥ 0.95 and 0/25 bifurcated  →  else change <K> (Step 4)
+PASS iff final-cosine mean ≥ 0.95 and 0/25 bifurcated  →  else change <k> (Step 4)
   ▼
 Step 5: upload + cleanup
 ```
@@ -190,10 +190,10 @@ python sdxl/diag_impact_sdxl.py "<base>" "impact/impact_<model>.json" \
 
 ---
 
-## Step 2. Reverse hybrid conversion with v1.1 (`<K>` lowest-impact layers → ConvRot INT8)
+## Step 2. Reverse hybrid conversion with v1.1 (`<k>` lowest-impact layers → ConvRot INT8)
 
 ```bash
-python sdxl/gen_reverse_int8_sdxl_v1.1.py <K> \
+python sdxl/gen_reverse_int8_sdxl_v1.1.py <k> \
   "<hybrid>" \
   "<base>" "<impact>.json" \
   --out-dir "<output-dir>" --groupsize 256 \
@@ -206,7 +206,7 @@ python sdxl/gen_reverse_int8_sdxl_v1.1.py <K> \
 What it does:
 
 1. Ranks layers by `<impact>.json` **ascending** (lowest impact = safest first).
-2. For the first **K** ranked pool layers (skipping boundary layers): `W @ H^T` → per-channel INT8
+2. For the first **k** ranked pool layers (skipping boundary layers): `W @ H^T` → per-channel INT8
    (Linear: rowwise `[out,1]`; Conv2d: channelwise `[out,1,1,1]`) → stores the **rotated INT8 weight**
    — the ConvRot INT8 kernel, **without re-rotation**.
 3. Replaces those layers with `.weight` (I8) / `.weight_scale` (F32) / `.comfy_quant` (U8 tensor).
@@ -243,9 +243,9 @@ one file carries both the FP16-kept and the ConvRot INT8 layers.
 ### Size (reference checkpoint)
 
 The FP16 base is 6.94 GB (6.46 GiB). Each converted layer drops roughly **3.1 MB** on average, so the
-hybrid size is `base − K × ~3.1 MB`, minus the embedded VAE (about **0.16 GB**) that is no longer
-written since v2.3.7. Measured with the VAE still embedded: **K = 670 with bias correction → 4,875,339,410 B
-(4.54 GiB)**. Measured after the removal: **K = 597 → 4,923,161,506 B (4.92 GB / 4.59 GiB)**.
+hybrid size is `base − k × ~3.1 MB`, minus the embedded VAE (about **0.16 GB**) that is no longer
+written since v2.3.7. Measured with the VAE still embedded: **k = 670 with bias correction → 4,875,339,410 B
+(4.54 GiB)**. Measured after the removal: **k = 597 → 4,923,161,506 B (4.92 GB / 4.59 GiB)**.
 
 ---
 
@@ -282,16 +282,16 @@ bifurcated seeds : N/25   (sudden trajectory jump = different picture, not degra
 
 ---
 
-## Step 4. Finding K
+## Step 4. Finding k
 
-`K` is checkpoint-specific, and the quality surface is often **not a single cliff** (failing seeds
-change with K). Search **sequentially, 10 at a time, one process at a time**:
+`k` is checkpoint-specific, and the quality surface is often **not a single cliff** (failing seeds
+change with k). Search **sequentially, 10 at a time, one process at a time**:
 
-1. Start at **K = 60** → Step 2 → Step 3.
-2. Passes (mean ≥ 0.95, 0/25 bifurcated) → raise K by 10 and repeat. The answer is the **largest K
+1. Start at **k = 60** → Step 2 → Step 3.
+2. Passes (mean ≥ 0.95, 0/25 bifurcated) → raise k by 10 and repeat. The answer is the **largest k
    that still passes** — keep raising until it fails.
-3. Fails → lower K by 10 until it passes; that K is the answer.
-4. **Any K with bifurcated > 0 is rejected**, even if the mean ≥ 0.95.
+3. Fails → lower k by 10 until it passes; that k is the answer.
+4. **Any k with bifurcated > 0 is rejected**, even if the mean ≥ 0.95.
 5. If a **size cap** is required, note that quality decreases monotonically with K: choose the
    smallest K whose size fits the cap, then confirm it still passes the gate — if the cap forces K
    above the passing range, the cap is not achievable with this method for that checkpoint (the

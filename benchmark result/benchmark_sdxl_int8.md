@@ -9,7 +9,7 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 
 | Label | Meaning |
 |-------|---------|
-| `reNNN` | Impact-analysis **re-estimation round** used for layer selection |
+| `reNNN` | Reverse run tag: the impact-analysis **re-estimation round** at which the ranking used for layer selection was measured (`re` + round; the r-family tag for SDXL, written `rNNN` on Flux1 / Qwen / Z Image) |
 | `1on` | Bias correction **ON** |
 
 ---
@@ -970,6 +970,6 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
   - `same-image`: per-seed final cosine ≥ 0.98, producing virtually indistinguishable generation.
   - `drifted (different image)`: gradual, continuous deviation across steps while maintaining coherent compositional structure.
   - `bifurcated @step N`: discontinuous trajectory jump at step N.
-- **Setup tags:** `reNNN` = impact-analysis re-estimation round used for layer selection; `1on` = bias correction ON. Taken verbatim from each HSWQ run tag in `score_sdxl_int8.txt`.
+- **Setup tags:** `reNNN` = reverse run tag carrying the impact-analysis re-estimation round at which the ranking used for layer selection was measured (`re` + round; the r-family tag for SDXL, written `rNNN` on Flux1 / Qwen / Z Image); `1on` = bias correction ON. Taken verbatim from each HSWQ run tag in `score_sdxl_int8.txt`.
 - **Speedup:** `(FP16_avg_wall − INT8_avg_wall) / FP16_avg_wall` per seed; positive = INT8 is faster.
 - **Protocol:** 25 fixed random seeds, 25 steps, 1024×1024, cfg 7.0, dpmpp_2m / karras. See [How to quantize SDXL.md](../md/How%20to%20quantize%20SDXL.md).
