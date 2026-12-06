@@ -28,10 +28,10 @@ and the operating procedure is
 (tensor counts, layer counts, shapes, sizes, calibration counts, key deltas) was measured on the
 reference checkpoint in this repository's working environment and is stated as such. Every
 formula in §2, §5, §6 and §7 is taken line by line from the scripts named in the table above —
-the code is the definition, and this document derives what the code computes. **No fidelity
-result exists for this pipeline yet**: no 25-seed gate has been run on a Qwen Image Edit hybrid
-pack, so §10 records the measurements that were taken and states the gate result as
-**not measured** rather than carrying a number over from another model.
+the code is the definition, and this document derives what the code computes. **A 25-seed gate
+result exists for this pipeline**: the `r600` hybrid (`Qwn-Image-Edit-abliterated`, bias correction
+OFF) measured mean final cosine 0.98122 with 0/25 bifurcated against the native all-W4A8 pack's
+0.90523 with 3/25, and §10 tabulates it.
 
 ---
 
@@ -839,9 +839,22 @@ same command.
 
 ## 10. Measured results
 
-**No 25-seed gate has been run on a Qwen Image Edit hybrid pack.** The Flux1 guide tabulates a
-hybrid against its native W4A8 pack because such a run exists for that model; this guide states
-the absence rather than borrowing those numbers.
+**The `r600` hybrid has been gated over 25 seeds.** `Qwn-Image-Edit-abliterated`, bias correction
+OFF, 600 of the 840 W4A8-eligible layers moved to `asym_w4a8_int8`; the remaining 240 stay ConvRot
+INT8. Measured against the native all-W4A8 pack on the same seed set:
+
+| Metric | HSWQ `r600` hybrid | Native all-W4A8 |
+|---|---|---|
+| Mean final cosine | **0.98122** | 0.90523 |
+| Min final cosine | **0.92915** | 0.73123 |
+| Max final cosine | **0.99841** | 0.97081 |
+| Mean final latent MSE | **0.0397** | 0.1904 |
+| Same-image seeds | **17/25** | 0/25 |
+| Bifurcated seeds | **0/25** | 3/25 |
+
+The per-seed table and the score log are in
+[Qwen Image Edit ConvRot W4A8 Benchmark Test Results](../benchmark%20result/benchmark_qwen_image_w4a8.md)
+and `benchmark result/qwen-image-w4a8.txt`.
 
 What **is** measured, all on the reference checkpoint:
 
