@@ -46,8 +46,8 @@ records the per-step latent divergence of a full sampling trajectory; the score 
 relative MSE over the recorded steps. Every measurement substitutes one layer into the
 **unquantized bfloat16 base** and leaves the other layers exact, so the recorded number is that
 layer's own error contribution. The output mixes two formats in one file — `asym_w4a8_int8`
-for the converted layers, `int8_tensorwise` with the ConvRot stamp for the rest — plus the
-boundary layers in the source dtype. ComfyUI core reads the `asym_w4a8_int8` layout from the
+for the converted layers, `int8_tensorwise` with the ConvRot stamp for the rest — and the
+boundary layers are among the ConvRot INT8 ones (§4.3). ComfyUI core reads the `asym_w4a8_int8` layout from the
 pack sidecars, so the file loads in **Load Diffusion Model** / **UNetLoader**. Measured on the
 reference checkpoint: the bfloat16 DiT is **40,861,031,560 bytes (38.05 GiB)** with **1,934
 tensors**; the INT8 pack is **20,458,757,737 bytes** with **846 ConvRot layers** (845 at
@@ -347,7 +347,7 @@ Measured on the reference checkpoint (`40,861,031,560` bytes, `1,934` tensors):
 | ConvRot layers in the INT8 base pack | **846** (845 at group 256, `img_in` at group 64) |
 | Keys in the INT8 base pack | **3,626** |
 | W4A8-eligible 2-D Linears (K % 256 == 0, not boundary, not non-diffusion) | **840** |
-| 2-D boundary tensors kept in the base dtype by the direct W4A8 converter | **6** |
+| 2-D boundary tensors never re-encoded to 4 bits | **6** (INT8 in the pack, §4.3) |
 
 The six kept tensors, with the shapes read from the checkpoint header:
 
@@ -863,7 +863,7 @@ What **is** measured, all on the reference checkpoint:
 | Base DiT | 40,861,031,560 B (38.05 GiB), 1,934 tensors, no key prefix |
 | INT8 base pack | 20,458,757,737 B, 3,626 keys, 846 ConvRot layers (845 × group 256, `img_in` group 64) |
 | W4A8-eligible 2-D Linears | 840 (routing rule and `diag_impact.py` agree) |
-| Boundary tensors kept in base dtype | 6 (shapes in §4.5) |
+| Boundary tensors never re-encoded to 4 bits | 6 (shapes in §4.5; INT8 in the pack) |
 | One-layer hybrid (k = 1) | 20,454,629,273 B; `converted 1 layers to W4A8 (skipped boundary=0, non-256-group=0)` |
 | Stamp of the converted layer | `{"format": "asym_w4a8_int8", "group_size": 16, "convrot_groupsize": 256}` |
 | Key delta of the conversion | `+weight_s_rel`, `+weight_s_channel`, `+weight_codebook`, `−weight_scale` |

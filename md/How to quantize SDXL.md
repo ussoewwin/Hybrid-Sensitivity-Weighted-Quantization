@@ -20,11 +20,12 @@ keeps the decision in the low-error regime where single-layer ranking is valid (
 selector-protected ones plus the higher-impact pool layers) in FP16 is what lifts the hybrid above a
 full INT8 pack at the same quality level.
 
-**Converter: `sdxl/gen_reverse_int8_sdxl_v1.1.py`.** It uses the artifact-era boundary set (module
-names containing `conv_in.` / `conv_out.` / `time_embed.` / `add_embedding.` / `label_emb.` are never
-converted) and writes the same on-disk layout as the shipped ConvRot INT8 packs. The variant with the
-newer boundary set lives in `sdxl/gen_reverse_int8_sdxl.py`; the one-command driver selects v1.1 with
-`--legacy-gen`.
+**Converter: `sdxl/gen_reverse_int8_sdxl.py`.** It matches the boundary set of the diag script
+(`input_blocks.0.0` / `out.*` / `time_embed.*` / `add_embedding.*` / `label_emb.*`) and writes the same
+on-disk layout as the shipped ConvRot INT8 packs. The artifact-era variant with the substring
+patterns `conv_in.` / `conv_out.` / `time_embed.` / `add_embedding.` / `label_emb.` lives in
+`sdxl/gen_reverse_int8_sdxl_v1.1.py`; the one-command driver `sdxl/auto_reverse_int8_sdxl.py`
+defaults to the current converter and selects v1.1 with `--legacy-gen`.
 
 **Candidate premise (HSWQ V3.1 selector).** The production pipeline does not measure all eligible
 layers: Step 1 runs the permitted V3.1 selector (`--artifact v31`) and measures only the pool it
@@ -135,7 +136,7 @@ that already contains the repository folder name resolves to a doubled path and 
   │              --num_calib_samples 32 --num_inference_steps 25 --steps 25 --seed 42
   ▼        (json lands in <repo>/impact/; also writes protect_<stem>.json and the Step-1 repro pack)
 <impact>.json  (pool only: 715 layers on the reference checkpoint = 788 eligible − 73 protected)
-  │ Step 2: sdxl/gen_reverse_int8_sdxl_v1.1.py <k> "<hybrid>" "<base>" "<impact>.json" \
+  │ Step 2: sdxl/gen_reverse_int8_sdxl.py <k> "<hybrid>" "<base>" "<impact>.json" \
   │              --bias_correction --calib_file "<prompts>" --comfy_path "<comfy_path>"
   ▼
 <hybrid>  (k lowest-impact pool layers → ConvRot INT8, everything else stays FP16)
@@ -190,10 +191,10 @@ python sdxl/diag_impact_sdxl.py "<base>" "impact/impact_<model>.json" \
 
 ---
 
-## Step 2. Reverse hybrid conversion with v1.1 (`<k>` lowest-impact layers → ConvRot INT8)
+## Step 2. Reverse hybrid conversion (`<k>` lowest-impact layers → ConvRot INT8)
 
 ```bash
-python sdxl/gen_reverse_int8_sdxl_v1.1.py <k> \
+python sdxl/gen_reverse_int8_sdxl.py <k> \
   "<hybrid>" \
   "<base>" "<impact>.json" \
   --out-dir "<output-dir>" --groupsize 256 \
@@ -466,8 +467,8 @@ reverse hybrid.
 | `sdxl/diag_impact_sdxl.py` | Step 1 — per-layer ConvRot INT8 trajectory impact (optionally over the V3.1 pool) → `<impact>.json` |
 | `sdxl/build_protect_list_sdxl.py` | Step 1 helper — runs the permitted V3.1 selector and derives `protect_<stem>.json` (the FP16-kept layer list) |
 | `sdxl/quantize_sdxl_hswq_v3.1.py` | the V3.1 selector itself (calibration + weighted-histogram MSE + full SVD + 300 MiB budget) |
-| `sdxl/gen_reverse_int8_sdxl_v1.1.py` | Step 2 — reverse hybrid converter, artifact-era boundary set (k lowest-impact layers → ConvRot INT8, rest FP16) |
-| `sdxl/gen_reverse_int8_sdxl.py` | Step 2 alternative — same conversion with the newer boundary set |
+| `sdxl/gen_reverse_int8_sdxl.py` | Step 2 — reverse hybrid converter (k lowest-impact layers → ConvRot INT8, rest FP16); the same boundary set as the diag script |
+| `sdxl/gen_reverse_int8_sdxl_v1.1.py` | Step 2 alternative — the same conversion with the artifact-era boundary set |
 | `sdxl/auto_reverse_int8_sdxl.py` | one-command driver (Step 1 → Step 2 → optional 25-seed gate); `--legacy-gen` selects v1.1 |
 | `benchmark/sdxl_int8_traj_compare.py` | Step 3 — deterministic 25-seed per-step trajectory divergence (cosine, bifurcation) |
 | `comfyui_nodes/hswq_sdxl_diag_impact.py` | ComfyUI node — HSWQ Diag Impact (ConvRot INT8) (Step 1 trajectory measurement) |

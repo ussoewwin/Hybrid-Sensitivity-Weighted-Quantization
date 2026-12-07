@@ -43,8 +43,8 @@ records the per-step latent divergence of a full sampling trajectory; the score 
 relative MSE over the recorded steps. Every measurement substitutes one layer into the
 **unquantized FP16 base** and leaves the other layers exact, so the recorded number is that
 layer's own error contribution. The output mixes two formats in one file — `asym_w4a8_int8`
-for the converted layers, `int8_tensorwise` with the ConvRot stamp for the rest — plus the
-boundary layers in the source dtype. ComfyUI core reads the `asym_w4a8_int8` layout from the
+for the converted layers, `int8_tensorwise` with the ConvRot stamp for the rest — and the
+boundary layers are among the ConvRot INT8 ones (§4.3). ComfyUI core reads the `asym_w4a8_int8` layout from the
 pack sidecars, so the file loads in **Load Diffusion Model** / **UNetLoader**; the HSWQ loader
 is needed only when a **LoRA** has to be applied, because 16 code levels round a LoRA delta
 away and the loader adds it as a factorised residual after the GEMM. Measured on one FLUX.1

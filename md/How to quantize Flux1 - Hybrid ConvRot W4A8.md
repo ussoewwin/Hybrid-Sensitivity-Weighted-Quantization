@@ -137,7 +137,8 @@ A hybrid file therefore holds three layer kinds:
 |---|---|---|
 | W4A8 | `asym_w4a8_int8` (4-bit codes, INT8 activations) | the k lowest-impact layers of the ranking (r170 = 170 layers) |
 | ConvRot INT8 protect | `int8_tensorwise` + `convrot` | the remaining converted layers |
-| Base dtype | source dtype, untouched | boundary layers (`img_in` / `txt_in` / `vector_in` / `time_in` / `guidance_in` / `final_layer` / `*_mod` / `modulation` / `norm`) |
+| Boundary layers | `int8_tensorwise` + `convrot` (INT8 in the pack, never re-encoded to 4 bits) | boundary layers (`img_in` / `txt_in` / `vector_in` / `time_in` / `guidance_in` / `final_layer` / `*_mod` / `modulation` / `norm`) |
+| Source dtype | source dtype, untouched | the tensors outside the quantized set (the measured r170 pack carries 170 `asym_w4a8_int8` and 144 `int8_tensorwise` layers) |
 
 ## W4A8 pack layout (what the runtime reads)
 
@@ -278,7 +279,10 @@ python benchmark/flux1_convrot_w4a8_traj_compare.py \
 
 - A 4-bit layer stores `N*K/2` int8 bytes plus `N*K/16` fp8 group scales and `N` fp32 channel
   scales; ConvRot INT8 protect layers keep one byte per weight.
-- Boundary layers stay in the base dtype by design. Packing `img_in` / `txt_in` /
+- Boundary layers are never re-encoded to 4 bits. In the pack they are **ConvRot INT8** (the
+  Stage 1 INT8 conversion already quantized them), not base dtype: the measured r170 pack carries
+  `img_in.weight` as `int8_tensorwise` with 196,608 bytes, and the same holds for `txt_in`,
+  `vector_in.in_layer`, `time_in`, `guidance_in` and `final_layer`. Packing `img_in` / `txt_in` /
   `vector_in.in_layer` would also halve the K that ComfyUI's FLUX detector reads, so those
   three are always kept full width.
 - Size and fidelity are reported together. A smaller pack that fails the trajectory gate is

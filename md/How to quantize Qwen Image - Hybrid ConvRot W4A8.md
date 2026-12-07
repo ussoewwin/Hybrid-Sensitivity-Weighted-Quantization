@@ -23,12 +23,17 @@ A hybrid file therefore holds three layer kinds:
 |---|---|---|
 | W4A8 | `asym_w4a8_int8` (4-bit codes, INT8 activations) | the k lowest-impact layers of the ranking (r600 = 600 layers) |
 | ConvRot INT8 protect | `int8_tensorwise` + `convrot` | the remaining converted layers |
-| Base dtype | source dtype, untouched | the six shape-critical tensors and every 1D tensor |
+| Boundary layers | `int8_tensorwise` + `convrot` (INT8 in the pack, never re-encoded to 4 bits) | the six shape-critical tensors |
+| Source dtype | source dtype, untouched | every 1D tensor |
 
 Measured on the reference checkpoint (`1,934` tensors in the DiT): the INT8 base carries
 **846** ConvRot layers, **845** at `convrot_groupsize` 256 and `img_in` at 64 (its K is 64).
 The impact ranking and the converter both treat **840** of them as eligible, because these six
-2D tensors stay in the base dtype:
+2D tensors are never re-encoded to 4 bits. In the pack they are **ConvRot INT8**, not base
+dtype: the Stage 1 INT8 conversion already quantized them, and the measured reference INT8
+pack carries `img_in` as `int8_tensorwise` with `convrot_groupsize` 64 and `norm_out.linear`,
+`proj_out`, `time_text_embed.*` and `txt_in` as `int8_tensorwise` with
+`convrot_groupsize` 256:
 
 | Kept tensor | Shape |
 |---|---|
@@ -181,9 +186,9 @@ python benchmark/qwen_image_w4a8_traj_compare.py \
 
 - A 4-bit layer stores `N*K/2` int8 bytes plus `N*K/16` fp8 group scales, `N` fp32 channel
   scales and a 16-entry codebook; ConvRot INT8 protect layers keep one byte per weight.
-- The six shape-critical tensors above stay in the base dtype by design. Packing `img_in` /
-  `proj_out` would halve the patch width ComfyUI's Qwen-Image detector reads, and `txt_in` would
-  halve the text width.
+- The six shape-critical tensors above are never re-encoded to 4 bits. In the pack they stay
+  **ConvRot INT8**, not base dtype. Packing `img_in` / `proj_out` would halve the patch width
+  ComfyUI's Qwen-Image detector reads, and `txt_in` would halve the text width.
 - Size and fidelity are reported together. A smaller pack that fails the trajectory gate is not
   a result; a bigger pack that buys a few 1e-4 of cosine is not one either.
 
