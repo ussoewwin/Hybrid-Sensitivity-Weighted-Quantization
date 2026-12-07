@@ -22,7 +22,7 @@ the SD1.5 forward top-$K$ counterpart is
 the SDXL reverse hybrid counterpart is
 [Diag → Reverse Hybrid Quantization (SDXL, v1.1) — Technical Guide](Diag_Reverse_SDXL_v1.1_Technical_Guide.md),
 and the operating procedure is
-[How to quantize Qwen Image - Hybrid ConvRot W4A8](How%20to%20quantize%20Qwen%20Image%20Edit%20-%20Hybrid%20ConvRot%20W4A8.md).
+[How to quantize Qwen Image - Hybrid ConvRot W4A8](How%20to%20quantize%20Qwen%20Image%20-%20Hybrid%20ConvRot%20W4A8.md).
 
 **What this document contains and what it does not.** Every structural number below
 (tensor counts, layer counts, shapes, sizes, calibration counts, key deltas) was measured on the

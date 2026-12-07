@@ -2,7 +2,7 @@
 
 > **Prerequisite**: the complete **ConvRot INT8** DiT built with
 > `Qwen_Image/native_convert_int8_convrot_qwen.py`, as in
-> [How to quantize Qwen Image.md](How%20to%20quantize%20Qwen%20Image%20Edit.md).
+> [How to quantize Qwen Image.md](How%20to%20quantize%20Qwen%20Image.md).
 > This document is the next stage: turn that INT8 pack into a **hybrid ConvRot W4A8** pack
 > with the reverse method and validate it with the deterministic 25-seed latent-trajectory
 > comparison.
