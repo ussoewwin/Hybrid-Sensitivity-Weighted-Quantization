@@ -179,7 +179,7 @@ pip install diffusers accelerate scikit-image
 - **ConvRot group size (SD1.5 trajectory-impact hybrid):** 256 (power-of-4 Hadamard rotation across 2D Linear and 4D Conv2d).
 - **Trajectory steps (SDXL reverse hybrid gate):** 25 steps x 25 random seeds (same as the validation benchmark).
 - **Trajectory steps (SD1.5 trajectory impact & gate):** 25 steps (seed 42 for Step 1 diagnosis; deterministic 25-seed set for Step 3 gate validation).
-- **Top-K protection count (SD1.5):** sweep k around 80 (e.g. k=80 on reference checkpoint, protecting ~109 MB in FP16 for critical decoder skip connections and attention heads).
+- **Top-K protection count (SD1.5):** sweep K around 80 (e.g. K=80 on reference checkpoint, protecting ~109 MB in FP16 for critical decoder skip connections and attention heads).
 
 ---
 
