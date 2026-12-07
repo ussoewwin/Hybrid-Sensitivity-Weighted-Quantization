@@ -889,7 +889,7 @@ def run_card1_calib(
         with torch.no_grad():
             x = torch.randn(
                 1,
-                int(model.channels),
+                int(model.latent_channels),
                 lat_h,
                 lat_w,
                 device=device,
@@ -900,7 +900,7 @@ def run_card1_calib(
             context = ctx_cpu.to(device=device, dtype=torch.bfloat16)
             attn_mask = None
             if attn_cpu is not None:
-                attn_mask = attn_cpu.to(device=device)
+                attn_mask = attn_cpu.to(device=device, dtype=torch.bfloat16)
             for step in tqdm(
                 range(int(num_inference_steps)),
                 total=int(num_inference_steps),
@@ -914,7 +914,7 @@ def run_card1_calib(
                 )
                 _dm_timestep_weight = float(1.0 - t.item())  # t→0 (image side) gets weight→1
                 if attn_mask is not None:
-                    model(x, t, context, attention_mask=attn_mask)
+                    model(x, t, context, context_attention_bias=attn_mask)
                 else:
                     model(x, t, context)
         if (i + 1) % 10 == 0:
