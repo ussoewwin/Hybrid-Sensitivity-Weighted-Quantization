@@ -1,13 +1,13 @@
-# Z-Image ConvRot Hybrid NVFP4 Benchmark Test Results
+# Z-Image Hybrid ConvRot NVFP4 Benchmark Test Results
 
-Deterministic per-step latent trajectory divergence benchmark comparing **FP16 reference** vs **HSWQ ConvRot Hybrid NVFP4** vs **Native NVFP4** on the Z-Image architecture family.
+Deterministic per-step latent trajectory divergence benchmark comparing **FP16 reference** vs **HSWQ Hybrid ConvRot NVFP4** vs **Native NVFP4** on the Z-Image architecture family.
 
 **Source:** `benchmark result/score_zi_nvfp4.txt`  
 **Evaluation Script:** `benchmark/zi_traj_compare.py` (20-seed deterministic trajectory analysis)
 
 ---
 
-## 1. Summary Comparison (HSWQ Hybrid NVFP4 vs Native NVFP4)
+## 1. Summary Comparison (HSWQ Hybrid ConvRot NVFP4 vs Native NVFP4)
 
 ### Cross-Model Overview
 
