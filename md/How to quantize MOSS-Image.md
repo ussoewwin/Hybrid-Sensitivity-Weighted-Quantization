@@ -65,6 +65,83 @@ Protocol: the deterministic 25-seed set, 25 steps, 1024×1024, cfg 1.0, euler / 
 
 Reference result on the published checkpoint (`moss_int8_traj_25.json`): mean final cosine **0.97779**, min 0.92547, max 0.99907, same-image 16/25, bifurcated 0/25. The 25-seed comparison was run on the CLIP encoder output; that run's own protocol block is stored in the same JSON, and the figures above are that run's result rather than a GATE PASS claim.
 
+## HSWQ v1.0 — sensitivity-weighted ConvRot INT8 (`moss/hswq_convrot_int8_moss_v1.0.py`)
+
+The native converter above is the plain compression path. The **HSWQ v1.0** converter adds
+DualMonitor calibration, Card 1 bias correction and data-driven sensitivity protection on top of
+the same ConvRot INT8 pack. It detects MOSS-Image by the same signature
+(`shared_block_modulation.weight` + `layers.0.proj.ffn_up_gate.weight`) and is fatal on failure.
+
+### Prerequisites for calibration
+
+1. **Calibration prompts:** a text file, one prompt per line.
+2. **MOSS-Image text encoder:** the Qwen3.5-9B pack used by ComfyUI `CLIPType.MOSS_IMAGE`
+   (an INT8 ConvRot pack of it works: the CLIP path reads it like any other).
+3. **ComfyUI path:** a root that contains `comfy/ldm/moss_image/model.py`.
+4. **VRAM:** the CLIP is encoded first and unloaded, then the DiT is loaded for the DualMonitor
+   sweep; 16 GB is the working minimum.
+
+### 1. Standard HSWQ ConvRot INT8 (Card 1 bias correction ON)
+
+```bash
+python "moss/hswq_convrot_int8_moss_v1.0.py" \
+  --model "<path-to-unet>/<moss>.safetensors" \
+  --output "<path-to-unet>/<moss>_hswq_convrot_int8_1on.safetensors" \
+  --calib_file "sample/calibration_prompts_128.txt" \
+  --clip_path "<path-to-clip>/qwen3.5-9b_convrot_int8.safetensors" \
+  --comfy_path "<path-to-ComfyUI>" \
+  --num_calib_samples 32 \
+  --num_inference_steps 25 \
+  --per_channel_int8 \
+  --bias_correction
+```
+
+### 2. Card 1 OFF (`1off`)
+
+The same command without `--bias_correction`. DualMonitor still runs when `--calib_file` and
+`--clip_path` are given; only the bias delta is skipped.
+
+### 3. Data-driven sensitivity protection
+
+`--keep_sensitive M` (and `--blacklist_keep N`, applied first) revert the top layers of the
+DualMonitor $E[x^2]$ × HistMSE composite ranking back to their original dtype after the ConvRot
+INT8 pass. Both flags force the DualMonitor run and need the two calibration paths.
+
+```bash
+python "moss/hswq_convrot_int8_moss_v1.0.py" \
+  --model "<path-to-unet>/<moss>.safetensors" \
+  --output "<path-to-unet>/<moss>_hswq_convrot_int8_k15.safetensors" \
+  --calib_file "sample/calibration_prompts_128.txt" \
+  --clip_path "<path-to-clip>/qwen3.5-9b_convrot_int8.safetensors" \
+  --comfy_path "<path-to-ComfyUI>" \
+  --keep_sensitive 15 \
+  --per_channel_int8
+```
+
+### What MOSS-Image differs from the other families in
+
+- **No structure blacklist.** `_is_blacklisted` returns `False` for every key: every ConvRot-eligible
+  DiT Linear is packed and non-diffusion tensors keep their dtype. There is no `first.` / `last.` /
+  `mod.` / `norm` / `projector` exclusion list on this family.
+- **Card 1 does apply.** The reference checkpoint carries 16 bias tensors, and the 2-D Linear blocks
+  that get quantized carry bias (`text_embedder.blocks.{0,1}.{qkv,proj,ffn_gate,ffn_up,ffn_down}`,
+  `text_embedder.proj`, `time_embedding.0`, `time_embedding.2`, `video_embedder`). The delta
+  `bias += -(W_q - W) @ mu_x` therefore has a target, unlike Krea2 where every quantized block is
+  bias-free.
+- **No Conv2d.** The checkpoints measured so far hold 185 2-D matmul weights and 0 4-D weights, so
+  the ConvRot Conv2d branch never fires; the pack is Linear-only INT8.
+- **CLIP type is `MOSS_IMAGE`** (Qwen3.5-9B), not `KREA2`.
+
+### Measured reference point
+
+The native path on the published checkpoint reports `Converted layers: 185, Kept (other): 193`,
+10,164,663,992 B → 5,088,552,570 B (≈ 50 % of the FP16 base), and the 25-seed trajectory gate
+mean final cosine **0.97779**, min 0.92547, 0/25 bifurcated. The HSWQ v1.0 pack carries the same
+185 layers; its own calibration and gate numbers are re-measured per checkpoint and are not
+inherited from the native run.
+
+---
+
 ## ComfyUI
 
 Load the ConvRot INT8 output with the **standard ComfyUI loader** (`Load Diffusion Model`); the `int8_tensorwise` stamp with the ConvRot marker is read by ComfyUI's mixed-precision ops. The text encoder pack loads on the stock CLIP path (`CLIPType.MOSS_IMAGE`).
