@@ -103,9 +103,10 @@ The same command without `--bias_correction`. DualMonitor still runs when `--cal
 
 ### 3. Data-driven sensitivity protection
 
-`--keep_sensitive M` (and `--blacklist_keep N`, applied first) revert the top layers of the
+`--keep_sensitive M` reverts the top M layers of the
 DualMonitor $E[x^2]$ × HistMSE composite ranking back to their original dtype after the ConvRot
-INT8 pass. Both flags force the DualMonitor run and need the two calibration paths.
+INT8 pass. The flag forces the DualMonitor run and needs the two calibration paths. It defaults to 0,
+so a run without it protects nothing and matches the native pack.
 
 ```bash
 python "moss/hswq_convrot_int8_moss_v1.0.py" \

@@ -2,7 +2,6 @@
 
 MOSS-Image only. FATAL if shared_block_modulation.weight + layers.0.proj.ffn_up_gate.weight
 signature missing (the same detection ComfyUI model_detection uses for the moss_image family).
-SDXL / Diffusers UNet path is not used.
 
 Pack (ComfyUI MixedPrecisionOps + comfy_kitchen TensorWiseINT8Layout):
   <layer>.weight           int8
@@ -25,26 +24,24 @@ FULL ConvRot (default ON; --no-convrot for plain INT8):
 DualMonitor calib (--calib_file + --clip_path, CLIPType.MOSS_IMAGE):
   DualMonitor and calibration are ONE unit (run_card1_calib only).
   No DualMonitor without calibration. No calibration-less DualMonitor path.
-  Runs when blacklist_keep>0 OR keep_sensitive>0 OR bias_correction OR
-  BOTH paths are set. blacklist_keep / keep_sensitive force run_card1_calib
+  Runs when keep_sensitive>0 OR bias_correction OR
+  BOTH paths are set. keep_sensitive forces run_card1_calib
   (bias ON/OFF does not matter). Paths are required for that run.
 
 Card 1 (--bias_correction):
   DualMonitor consumer: bias += -(W_q - W) @ mu_x.
   Bias OFF = skip bias delta ONLY. Does not cancel DualMonitor.
 
-Fixed structure blacklist (safety net; same as v1.1/v1.2):
-  first. / last. / mod. / norm / projector / tmlp / txtmlp / tproj /
-  txtfusion / bias. Non-diffusion markers cover vae. / text_encoders.
-  These layers are ALWAYS kept in original dtype regardless of ranking.
+Structure blacklist: NONE.
+  MOSS-Image has no structure blacklist: every ConvRot-eligible DiT
+  Linear/Conv2d is packed, and only non-diffusion tensors (conditioner. /
+  cond_stage_model. / text_encoders. / vae. ...) keep their original dtype.
 
-Data-driven reverse ranking (on top of fixed blacklist):
-  --blacklist_keep N: top N highest-error DiT weights (from DualMonitor x
-    HistMSE composite ranking) -> original dtype. Applied AFTER fixed
-    blacklist; picks from the pool of INT8-quantized layers.
-  --keep_sensitive M: next M from the remaining ranked pool -> original dtype.
-  Both force DualMonitor. Works with bias OFF.
-  No Frobenius escape / no Static Profile VETO / no SDXL.
+Data-driven reverse ranking:
+  --keep_sensitive M: the top M highest-error DiT weights (DualMonitor x
+    HistMSE composite ranking) -> original dtype; picks from the pool of
+    INT8-quantized layers. Forces DualMonitor. Works with bias OFF. Defaults
+    to 0, so an unflagged run protects nothing and matches the native pack.
 """
 from __future__ import annotations
 
@@ -423,11 +420,6 @@ def _meta_base_key(base_k_file: str) -> str:
     if "diffusion_model." in base_k_file:
         return base_k_file.split("diffusion_model.")[-1]
     return base_k_file
-
-
-def _is_blacklisted(key: str) -> bool:
-    """MOSS-Image has no structure blacklist: nothing is excluded by name."""
-    return False
 
 
 def pack_tensorwise(weight: torch.Tensor):
@@ -816,7 +808,7 @@ def run_card1_calib(
 ):
     """Card 1 only: CLIPType.MOSS_IMAGE contexts + DualMonitor → channel_act_mean.
 
-    Does NOT run Static Profile VETO or V4 FP16 keep.
+    Does NOT run any static-profile protection or FP16-keep pass.
     """
     global _dm_timestep_weight
     if not str(device).startswith("cuda"):
@@ -938,7 +930,7 @@ def run_card1_calib(
         f"  [Card 1 DualMonitor] act_mean layers={len(act_mean_dict)}, "
         f"act_sq_mean layers={len(act_sq_mean_dict)}, "
         f"importance layers={len(importance_dict)} "
-        f"(full Card 1; no VETO; no Approach A)"
+        f"(full Card 1)"
     )
 
     del model
@@ -971,7 +963,6 @@ def convert_to_int8(
     num_inference_steps: int = 25,
     enable_convrot: bool = True,
     group_size: int = _DEFAULT_GROUPSIZE,
-    blacklist_keep: int = 0,
     keep_sensitive: int = 0,
 ):
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -982,7 +973,6 @@ def convert_to_int8(
     convrot_linear = 0
     convrot_conv2d = 0
     bf16_keep = 0
-    blacklist_reverted = 0
     sensitivity_reverted = 0
     layer_convrot_gs: dict[str, int] = {}
 
@@ -1005,9 +995,8 @@ def convert_to_int8(
     # keep_sensitive exists to use DualMonitor → MUST force run_card1_calib
     # (gate was wrongly paths-only; keep_sensitive alone must still enter).
     use_bias = bool(bias_correction)
-    use_blacklist_keep = int(blacklist_keep) > 0
     use_keep_sensitive = int(keep_sensitive) > 0
-    use_reverse_rank = use_blacklist_keep or use_keep_sensitive
+    use_reverse_rank = use_keep_sensitive
     calib_file = (str(calib_file).strip() if calib_file else "") or None
     clip_path = (str(clip_path).strip() if clip_path else "") or None
     have_calib_paths = bool(calib_file) and bool(clip_path)
@@ -1016,7 +1005,7 @@ def convert_to_int8(
     if run_dual_monitor and not have_calib_paths:
         raise ValueError(
             "DualMonitor requires --calib_file and --clip_path "
-            "(blacklist_keep / keep_sensitive force DualMonitor; bias and path-only "
+            "(keep_sensitive forces DualMonitor; bias and path-only "
             "also require both paths; there is no DualMonitor-less path)"
         )
 
@@ -1035,18 +1024,12 @@ def convert_to_int8(
         if use_bias:
             print(
                 "  [Bias Correction Card 1] ON | DualMonitor mu_x | "
-                "bias += -(W_q - W) @ mu_x | "
-                "no Approach A / no top_ratio gate"
+                "bias += -(W_q - W) @ mu_x"
             )
         else:
             print(
                 "  [Bias Correction Card 1] OFF | "
                 "calibration still runs (no bias delta applied)"
-            )
-        if use_blacklist_keep:
-            print(
-                "  [blacklist_keep] ON | DualMonitor E[x^2] × HistMSE composite | "
-                f"top-N={int(blacklist_keep)} → original dtype (data-driven, after fixed blacklist)"
             )
         if use_keep_sensitive:
             print(
@@ -1114,8 +1097,8 @@ def convert_to_int8(
         )
 
     for key, tensor in tqdm(list(state_dict.items())):
-        # Structure-sensitive / non-diffusion → keep original dtype
-        if _is_blacklisted(key) or _is_non_diffusion_key(key):
+        # Non-diffusion → keep original dtype
+        if _is_non_diffusion_key(key):
             new_state_dict[key] = tensor
             bf16_keep += 1
             continue
@@ -1220,10 +1203,10 @@ def convert_to_int8(
             )
             layer_quant_errors[key] = rel_err
         elif use_reverse_rank:
-            # Reverse ranking uses DualMonitor E[x^2] only — no Frobenius escape.
+            # Reverse ranking uses the DualMonitor E[x^2] axis only.
             pass
         else:
-            # Plain relative Frobenius (non-keep_sensitive path only).
+            # Plain relative error (kept for the non-reverse-rank path).
             rel_err = float(err.norm().item()) / max(
                 float(w_fp.norm().item()), 1e-8
             )
@@ -1278,17 +1261,17 @@ def convert_to_int8(
                 else:
                     bias_corr_pending[module_key] = (-delta).detach().float().cpu()
 
-    # --- Reverse ranking: blacklist_keep then keep_sensitive (no double-count) ---
+    # --- Reverse ranking: keep_sensitive (single protection pass) ---
     # HistMSE is the floor: every INT8 layer gets a hist MSE score.
     # DualMonitor axis: real act_sq-weighted rel_err ranks the act_sq-available
     # subset; act_sq-missing layers receive neutral midrank 0.5 on the DM axis
-    # (DualMonitor formula UNCHANGED — no Frobenius escape).
+    # (DualMonitor formula UNCHANGED).
     # Composite weights w_dm/w_hist are derived ONLY from the matched subset
     # (keys with both axes measured), so DM-neutral entries do not dilute
     # the DM spread used for weight derivation.
     if use_reverse_rank and not layer_hist_mse:
         raise RuntimeError(
-            "blacklist_keep / keep_sensitive DualMonitor x HistMSE composite "
+            "keep_sensitive DualMonitor x HistMSE composite "
             "requires the HistMSE axis, but no layer produced a "
             "weighted_histogram_mse_fast score (check hist_opt init / "
             "weighted_histogram_mse_fast import)"
@@ -1374,25 +1357,13 @@ def convert_to_int8(
             f"(DM-real={len(dm_real_keys)}, DM-neutral={n_dm_neutral})"
         )
 
-    if use_blacklist_keep and remaining_errs:
-        n_bl = min(int(blacklist_keep), len(remaining_errs))
-        bl_keys = remaining_errs[:n_bl]
-        remaining_errs = remaining_errs[n_bl:]
-        print(
-            f"\n[blacklist_keep] Reverting top {len(bl_keys)} highest-composite "
-            f"layers to original dtype (data-driven, after fixed blacklist):"
-        )
-        for rk, cscore in bl_keys:
-            _revert_to_original(rk, cscore, "blacklist_keep")
-            blacklist_reverted += 1
-
     if use_keep_sensitive and remaining_errs:
         n_ks = min(int(keep_sensitive), len(remaining_errs))
         ks_keys = remaining_errs[:n_ks]
         remaining_errs = remaining_errs[n_ks:]
         print(
-            f"\n[keep_sensitive] Reverting next {len(ks_keys)} highest-composite "
-            f"layers to original dtype (after blacklist_keep):"
+            f"\n[keep_sensitive] Reverting top {len(ks_keys)} highest-composite "
+            f"layers to original dtype:"
         )
         for rk, cscore in ks_keys:
             _revert_to_original(rk, cscore, "keep_sensitive")
@@ -1407,9 +1378,9 @@ def convert_to_int8(
             f"  [reverse-rank] Best kept INT8: {remaining_errs[-1][0]} "
             f"composite={remaining_errs[-1][1]:.6f}"
         )
-    elif use_keep_sensitive and not remaining_errs and blacklist_reverted > 0:
+    if use_keep_sensitive and not remaining_errs:
         print(
-            "  [keep_sensitive] No remaining ranked layers after blacklist_keep"
+            "  [keep_sensitive] No ranked layers left to revert"
         )
 
     if bias_correction and bias_corr_pending:
@@ -1449,16 +1420,13 @@ def convert_to_int8(
 
     print(f"Saving to: {output_path}")
     print(f"Converted layers: {converted_count}, Kept (other): {skipped_count}")
-    print(f"BF16 keep (blacklist / non-diffusion): {bf16_keep}")
-    if blacklist_reverted > 0:
-        print(f"blacklist_keep reverted to original dtype: {blacklist_reverted}")
+    print(f"BF16 keep (non-diffusion): {bf16_keep}")
     if sensitivity_reverted > 0:
         print(f"keep_sensitive reverted to original dtype: {sensitivity_reverted}")
     print(f"Per-channel INT8 (Card 3 plain packs): {per_channel_int8}")
     print(f"Bias correction (Card 1): {bias_correction}")
     if bias_correction:
         print(f"  Bias-corrected INT8 layers: {bias_corr_applied}")
-    print(f"Reverse blacklist_keep: {int(blacklist_keep)}")
     print(f"Reverse protect keep_sensitive: {int(keep_sensitive)}")
     if use_reverse_rank:
         print(
@@ -1483,14 +1451,14 @@ def main():
         description=(
             "MOSS-Image DiT INT8 convert with FULL ConvRot (Linear+Conv2d) ON by default. "
             "DualMonitor and calibration are one unit (run_card1_calib). "
-            "--blacklist_keep N and --keep_sensitive M force DualMonitor calib "
-            "(need --calib_file + --clip_path); both pick original-dtype layers "
+            "--keep_sensitive M forces DualMonitor calib "
+            "(needs --calib_file + --clip_path); it picks original-dtype layers "
             "from the same DualMonitor E[x^2] x HistMSE composite ranking. "
             "No structure blacklist on MOSS-Image: every ConvRot-eligible DiT "
             "Linear is packed. Card 1 = --bias_correction "
             "(OFF skips bias delta only, not DualMonitor). "
             "Card 3 = --per_channel_int8 for non-ConvRot plain packs. "
-            "Use --no-convrot for plain INT8 only. No Approach A / no VETO / no SDXL."
+            "Use --no-convrot for plain INT8 only."
         )
     )
     parser.add_argument(
@@ -1528,7 +1496,7 @@ def main():
         help=(
             "Calibration prompts text file (one prompt per line). "
             "With --clip_path, DualMonitor always runs (bias ON or OFF). "
-            "DualMonitor mu_x / E[x^2] feed Card 1, blacklist_keep, and keep_sensitive."
+            "DualMonitor mu_x / E[x^2] feed Card 1 and keep_sensitive."
         ),
     )
     parser.add_argument(
@@ -1538,7 +1506,7 @@ def main():
         help=(
             "Qwen3.5-9B CLIP safetensors for Comfy CLIPType.MOSS_IMAGE. "
             "With --calib_file, DualMonitor always runs "
-            "(bias OFF still calib; blacklist_keep / keep_sensitive consume DualMonitor E[x^2])."
+            "(bias OFF still calib; keep_sensitive consumes DualMonitor E[x^2])."
         ),
     )
     parser.add_argument(
@@ -1572,27 +1540,14 @@ def main():
         help=f"Preferred ConvRot Hadamard group size (default {_DEFAULT_GROUPSIZE}).",
     )
     parser.add_argument(
-        "--blacklist_keep",
-        type=int,
-        default=0,
-        help=(
-            "Forces DualMonitor / run_card1_calib (needs --calib_file + "
-            "--clip_path). After the fixed structure blacklist, revert top N "
-            "INT8-quantized DiT weights ranked by DualMonitor E[x^2] x HistMSE "
-            "composite to original dtype. Data-driven complement to the fixed "
-            "blacklist. Applied before --keep_sensitive on the same ranked pool. "
-            "0 = disabled."
-        ),
-    )
-    parser.add_argument(
         "--keep_sensitive",
         type=int,
         default=0,
         help=(
             "Forces DualMonitor / run_card1_calib (needs --calib_file + "
-            "--clip_path). After --blacklist_keep, revert next M layers from "
+            "--clip_path). Revert next M layers from "
             "the same DualMonitor E[x^2] x HistMSE composite ranking to "
-            "original dtype. Works with bias OFF. No Frobenius escape. "
+            "original dtype. Works with bias OFF. "
             "0 = disabled."
         ),
     )
@@ -1611,7 +1566,6 @@ def main():
         num_inference_steps=int(args.num_inference_steps),
         enable_convrot=bool(args.enable_convrot),
         group_size=int(args.group_size),
-        blacklist_keep=int(args.blacklist_keep),
         keep_sensitive=int(args.keep_sensitive),
     )
 
