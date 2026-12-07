@@ -1,8 +1,8 @@
-# How to create Hybrid NVFP4 from ConvRot INT8 (Z Image, Reverse Method)
+# How to create Hybrid ConvRot NVFP4 from ConvRot INT8 (Z Image, Reverse Method)
 
 > **Prerequisite**: Create the **ConvRot INT8** UNet first with `Z_Image/native_convert_int8_convrot_zi.py`,
 > as in [How to quantize Z Image.md](How%20to%20quantize%20Z%20Image.md).
-> This document is the next step: turn that complete INT8 UNet into a **hybrid NVFP4** UNet and
+> This document is the next step: turn that complete INT8 UNet into a **Hybrid ConvRot NVFP4** UNet and
 > **validate it with the deterministic per-step trajectory comparison** (25 seeds, cosine mean ≥ 0.95).
 
 This method is **fundamentally different** from the conventional "protect the top-important layers"

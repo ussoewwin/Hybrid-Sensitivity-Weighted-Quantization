@@ -12,7 +12,7 @@
 | Acceptance gate | `benchmark/sd1.5_int8_traj_compare.py` | Embedded Step 3 in `HSWQ Quantize ConvRot INT8` |
 | Loader verification | `sd1.5/verify_sd15_loader.py` | `ComfyUI-HSWQ-Loader-and-Tools` |
 
-This document is **SD1.5-specific**. The SDXL reverse hybrid counterpart is documented in [Diag → Reverse Hybrid Quantization (SDXL, v1.1) — Technical Guide](Diag_Reverse_SDXL_v1.1_Technical_Guide.md), the Z-Image Hybrid NVFP4 variant in [How to quantize Z Image - Hybrid NVFP4](How%20to%20quantize%20Z%20Image%20-%20Hybrid%20NVFP4.md), and the universal sensitivity theory in [Trajectory-Sensitivity Impact Ranking — Technical Guide](diag_impact_trajectory_sensitivity_technical_guide.md).
+This document is **SD1.5-specific**. The SDXL reverse hybrid counterpart is documented in [Diag → Reverse Hybrid Quantization (SDXL, v1.1) — Technical Guide](Diag_Reverse_SDXL_v1.1_Technical_Guide.md), the Z-Image Hybrid NVFP4 variant in [How to quantize Z Image - Hybrid ConvRot NVFP4](How%20to%20quantize%20Z%20Image%20-%20Hybrid%20ConvRot%20NVFP4.md), and the universal sensitivity theory in [Trajectory-Sensitivity Impact Ranking — Technical Guide](diag_impact_trajectory_sensitivity_technical_guide.md).
 
 §2 derives every object the pipeline computes from the code itself — the Hadamard rotation, the
 two INT8 packers, the injected reconstruction, the terminal-latent metric, the bias fold and the

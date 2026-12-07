@@ -16,7 +16,7 @@
 This document is **Z-Image-specific**. The SD1.5 forward top-$K$ counterpart is
 [Diag Impact → Forward Top-K Hybrid Quantization (SD1.5, v1.1) — Technical Guide](Diag_Impact_SD1.5_v1.1_Technical_Guide.md),
 the SDXL reverse hybrid counterpart is [Diag → Reverse Hybrid Quantization (SDXL, v1.1) — Technical Guide](Diag_Reverse_SDXL_v1.1_Technical_Guide.md),
-and the operating procedure is [How to create Hybrid NVFP4 from ConvRot INT8 (Z Image, Reverse Method)](How%20to%20quantize%20Z%20Image%20-%20Hybrid%20NVFP4.md).
+and the operating procedure is [How to create Hybrid ConvRot NVFP4 from ConvRot INT8 (Z Image, Reverse Method)](How%20to%20quantize%20Z%20Image%20-%20Hybrid%20ConvRot%20NVFP4.md).
 Measured results are in [Z-Image ConvRot Hybrid NVFP4 Benchmark Test Results](../benchmark%20result/benchmark_zi_nvfp4.md).
 
 §2 derives every object the pipeline computes from the code itself — the Hadamard matrices and
@@ -724,7 +724,7 @@ changes with k, and quality can recover and fail again. The procedure is a seque
 Reference curve for one checkpoint (`moodyProMix_collectorsEdition`, 20 seeds × 12 steps, measured
 before the SA2 option existed, so **without** SA2 acceleration — kept as the TC-vs-parity ordering
 only, and re-measured in SA2 + TC before shipping). The table is the one published in
-`md/How to quantize Z Image - Hybrid NVFP4.md`, Step 8. Its `nv100` and `native` rows are a
+`md/How to quantize Z Image - Hybrid ConvRot NVFP4.md`, Step 8. Its `nv100` and `native` rows are a
 **different run** from the `moodyProMix_collectorsEdition` row of §10 (0.96033 against 0.96158,
 and 0.91079 against 0.92672), so the two tables must not be mixed into one curve:
 
