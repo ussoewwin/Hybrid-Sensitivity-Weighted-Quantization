@@ -68,7 +68,7 @@ pip install diffusers accelerate scikit-image
 - **SD1.5 (ConvRot INT8, trajectory-impact hybrid):** [How to quantize SD1.5](md/How%20to%20quantize%20SD1.5.md) - the guide also records why the retired V1.0 selector failed, the trajectory-vs-single-forward ranking difference (38 of the top 80 layers disagree), and the loader trap in three parts. Full in-workflow ComfyUI node support is available via `HSWQ Diag Impact (ConvRot INT8)` + `HSWQ Load Diag Impact Json` + `HSWQ Quantize ConvRot INT8`.
 - **Krea2 (ConvRot INT8):** [How to quantize Krea2 ConvRot INT8](md/How%20to%20quantize%20Krea2.md) - CLI (`Krea2/hswq_convrot_int8_krea2_v1.5.py`) and ComfyUI custom node (`Native ConvRot INT8 Quantize`, `model_type = "Krea2"`).
 - **Z Image (ConvRot INT8):** [How to quantize Z Image](md/How%20to%20quantize%20Z%20Image.md) - CLI and ComfyUI custom node (`Native ConvRot INT8 Quantize`) quantization guide for the **general** ConvRot INT8 quantization method.
-- **Z Image (Hybrid NVFP4, reverse method):** [How to quantize Z Image - Hybrid NVFP4](md/How%20to%20quantize%20Z%20Image%20-%20Hybrid%20NVFP4.md) - CLI (`Z_Image/diag_impact.py`, `Z_Image/gen_reverse_nvfp4.py`, `Z_Image/calib_input_scale_nvfp4.py`)
+- **Z Image (Hybrid ConvRot NVFP4, reverse method):** [How to quantize Z Image - Hybrid NVFP4](md/How%20to%20quantize%20Z%20Image%20-%20Hybrid%20NVFP4.md) - CLI (`Z_Image/diag_impact.py`, `Z_Image/gen_reverse_nvfp4.py`, `Z_Image/calib_input_scale_nvfp4.py`)
 - **Qwen Image (ConvRot INT8 / Hybrid ConvRot W4A8):** [How to quantize Qwen Image - Hybrid ConvRot W4A8](md/How%20to%20quantize%20Qwen%20Image%20-%20Hybrid%20ConvRot%20W4A8.md) - CLI (`Qwen_Image/native_convert_int8_convrot_qwen.py`, `Qwen_Image/gen_reverse_w4a8.py`) and ComfyUI custom node (`Native ConvRot INT8 Quantize`, `model_type = "Qwen Image"`).
 - **Flux1 (ConvRot INT8 / Hybrid ConvRot W4A8):** [How to quantize Flux1 - Hybrid ConvRot W4A8](md/How%20to%20quantize%20Flux1%20-%20Hybrid%20ConvRot%20W4A8.md) - CLI (`Flux1/native_convert_int8_convrot_flux.py`, `Flux1/gen_reverse_w4a8.py`) and ComfyUI custom node (`Native ConvRot INT8 Quantize`, `model_type = "Flux1"`).
 - **MOSS-Image (ConvRot INT8):** [How to quantize MOSS-Image](md/How%20to%20quantize%20MOSS-Image.md) - CLI (`moss/native_convert_int8_moss.py`) and ComfyUI custom node (`Native ConvRot INT8 Quantize`, `model_type = "MOSS-Image"`).
@@ -100,7 +100,7 @@ pip install diffusers accelerate scikit-image
      ranking follows the real sampling trajectory. The k lowest-impact layers are packed as ConvRot
      INT8 and the rest stay FP16.
    - **Forward method (SD1.5 ConvRot INT8):** the FP16 checkpoint is the only input; each candidate layer's ConvRot INT8 reconstruction in the original frame is injected one at a time and evaluated on terminal latent divergence ($x_T$ at step 25) without step-averaging (which dilutes critical decoder skip errors). The top-K highest-impact layers stay in FP16, and the remaining layers convert to ConvRot INT8 with systematic bias correction.
-   - **Reverse method (Z Image Hybrid NVFP4):** start from the complete native ConvRot INT8 UNet
+   - **Reverse method (Z Image Hybrid ConvRot NVFP4):** start from the complete native ConvRot INT8 UNet
      (error ≈ 0) and convert layers to NVFP4 in ascending impact order; single-layer ranking stays
      valid in the low-error additivity regime.
    - **Universal theory:** error interaction (Taylor cross terms, error cancellation), nonlinear
@@ -200,7 +200,7 @@ File size is reduced by about **29-40%** vs FP16 while keeping best quality per 
 - **SDXL (ConvRot INT8):** [trajectory (25 seeds)](benchmark%20result/benchmark_sdxl_int8.md)
 - **SD1.5 (ConvRot INT8):** [trajectory (25 seeds)](benchmark%20result/benchmark_sd1.5_int8.md)
 - **Krea2 (ConvRot INT8):** [trajectory (25 seeds)](benchmark%20result/benchmark_krea2_int8.md)
-- **Z Image (Hybrid NVFP4):** [trajectory (20 seeds)](benchmark%20result/benchmark_zi_nvfp4.md)
+- **Z Image (Hybrid ConvRot NVFP4):** [trajectory (20 seeds)](benchmark%20result/benchmark_zi_nvfp4.md)
 - **Flux1 (Hybrid ConvRot W4A8):** [trajectory (25 seeds)](benchmark%20result/benchmark_flux1_w4a8.md)
 - **Qwen Image (Hybrid ConvRot W4A8):** [trajectory (25 seeds)](benchmark%20result/benchmark_qwen_image_w4a8.md)
 
