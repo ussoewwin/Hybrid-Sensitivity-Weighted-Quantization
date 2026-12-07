@@ -147,12 +147,12 @@ pip install diffusers accelerate scikit-image
 - **Loader / format:** ComfyUI Load Diffusion Model / QUANT_ALGOS `nvfp4`; standard ComfyUI NVFP4 pack format (Linear NVFP4 + Conv2d INT8).
 - **NVFP4 layer count:** Varies per model; search K (start nv90). Guide: [How to quantize Z Image - Hybrid NVFP4](md/How%20to%20quantize%20Z%20Image%20-%20Hybrid%20NVFP4.md).
 
-### ConvRot INT8 (Qwen Image Edit)
+### Qwen Image Edit Hybrid ConvRot W4A8
 
-- **Script:** `Qwen_Image/native_convert_int8_convrot_qwen.py` (native ConvRot INT8, FULL ConvRot ON by default; `--per_channel_int8` is the channelwise fallback for layers without a power-of-4 group size, `--bias_correction` opt-in via Comfy CLIP and DualMonitor).
-- **ComfyUI Node:** `Native ConvRot INT8 Quantize` (`model_type = "Qwen Image Edit"`) runs the in-graph conversion with an automated 10-seed trajectory benchmark after save (screenshot [`png/native_convrot_int8.png`](png/native_convrot_int8.png)).
-- **Model detection:** the Qwen Image Edit blacklist (`img_in`, `txt_in`, `time_text_embed`, `norm_out`, `proj_out`) is applied by the node; the CLI packs every ConvRot-eligible Linear/Conv2d.
-- **Loader / format:** `int8_tensorwise` with FULL ConvRot Hadamard rotation; standard ComfyUI loader.
+- **Scripts:** `Qwen_Image/diag_impact.py` (per-layer trajectory impact), `Qwen_Image/native_convert_int8_convrot_qwen.py` (Stage 1 native ConvRot INT8), `Qwen_Image/gen_reverse_w4a8.py` (reverse hybrid W4A8 conversion), `benchmark/qwen_image_edit_w4a8_traj_compare.py` (validation).
+- **Input:** the FP16 Qwen Image Edit checkpoint for Stage 1; the hybrid is built **from the complete native ConvRot INT8 pack**, not from the fp16 source. The text encoder (Qwen2.5-VL) is loaded on CPU and unloaded before the DiT.
+- **Method:** reverse method from the INT8 pack (error ≈ 0); the k lowest-impact layers move into `asym_w4a8_int8` (4-bit codebook codes, per-group 16 relative scale, per-out-channel scale, 16-entry codebook, ConvRot group size 256) while the remaining converted layers stay ConvRot INT8. Boundary modules (`img_in`, `txt_in`, `time_text_embed`, `norm_out`, `proj_out`) are never re-encoded to 4 bits: they stay ConvRot INT8 at the width the detector reads (`img_in` and `txt_in` would otherwise be halved by the nibble packing). A run records its size as a `rNNN` tag (measured `r600`: mean final cosine **0.98122**, min 0.92915, 0/25 bifurcated, mean latent MSE 0.0397; native all-W4A8: 0.90523 with 3/25).
+- **Loader / format:** ComfyUI core reads `asym_w4a8_int8`, so the pack loads in **Load Diffusion Model** / **UNetLoader**; **LoRA** on a 4-bit pack needs the HSWQ loader, which adds the delta as a factorised residual after the GEMM. Guide: [How to quantize Qwen Image Edit - Hybrid ConvRot W4A8](md/How%20to%20quantize%20Qwen%20Image%20Edit%20-%20Hybrid%20ConvRot%20W4A8.md). Technical details: [Qwen Image Edit Hybrid ConvRot W4A8 — Technical Guide](md/QwenImageEdit_Hybrid_ConvRot_W4A8_Technical_Guide.md).
 
 ### Flux1 Hybrid ConvRot W4A8
 
