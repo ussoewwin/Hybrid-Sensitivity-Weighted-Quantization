@@ -18,7 +18,7 @@ order = the layer survives INT8 without breaking the trajectory.
 Differences from the retired Flux1 script (measured against sdxl/diag_impact_sdxl.py):
   - conditioning: real Qwen CLIP (Qwen2.5-VL-7B, auto-detected type) instead of random tensors
   - trajectory: comfy.sample.sample with the same sampler / cfg / seed / steps as
-    benchmark/qwen_image_edit_traj_compare.py, instead of a hand-rolled sigma ramp
+    benchmark/qwen_image_traj_compare.py, instead of a hand-rolled sigma ramp
   - error: the ConvRot INT8 reconstruction instead of an NVFP4 roundtrip
   - metric: mean rel-MSE across all per-step latents instead of only the final latent
 

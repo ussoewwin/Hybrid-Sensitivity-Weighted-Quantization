@@ -1,8 +1,8 @@
-# How to quantize Qwen Image Edit - Hybrid ConvRot W4A8 (Reverse Method)
+# How to quantize Qwen Image - Hybrid ConvRot W4A8 (Reverse Method)
 
 > **Prerequisite**: the complete **ConvRot INT8** DiT built with
 > `Qwen_Image/native_convert_int8_convrot_qwen.py`, as in
-> [How to quantize Qwen Image Edit.md](How%20to%20quantize%20Qwen%20Image%20Edit.md).
+> [How to quantize Qwen Image.md](How%20to%20quantize%20Qwen%20Image%20Edit.md).
 > This document is the next stage: turn that INT8 pack into a **hybrid ConvRot W4A8** pack
 > with the reverse method and validate it with the deterministic 25-seed latent-trajectory
 > comparison.
@@ -62,7 +62,7 @@ loads without a dedicated loader. Verified on a one-layer conversion: the conver
 
 ```bash
 python "Qwen_Image/diag_impact.py" \
-  "<path-to-unet>/<qwen_image_edit>.safetensors" \
+  "<path-to-unet>/<qwen_image>.safetensors" \
   "impact/impact_<stem>.json" \
   --clip_path "<path-to-clip>/<qwen2.5-vl-7b>.safetensors" \
   --comfy_path "<path-to-ComfyUI>" \
@@ -92,8 +92,8 @@ until the gate fails, then keep the largest k that still passes.
 
 ```bash
 python "Qwen_Image/gen_reverse_w4a8.py" <k> \
-  "<qwen_image_edit>_hybrid_w<k>_convrot_w4a8.safetensors" \
-  "<path-to-unet>/<qwen_image_edit>_native_convrot_int8.safetensors" \
+  "<qwen_image>_hybrid_w<k>_convrot_w4a8.safetensors" \
+  "<path-to-unet>/<qwen_image>_native_convrot_int8.safetensors" \
   "impact/impact_<stem>.json" \
   --out-dir "<path-to-output-dir>"
 ```
@@ -129,11 +129,11 @@ builds the calib contexts, and a DualMonitor records the per-layer `E[x]` over
 
 ```bash
 python "Qwen_Image/gen_reverse_w4a8.py" <k> \
-  "<qwen_image_edit>_hybrid_w<k>_convrot_w4a8_bc.safetensors" \
-  "<path-to-unet>/<qwen_image_edit>_native_convrot_int8.safetensors" \
+  "<qwen_image>_hybrid_w<k>_convrot_w4a8_bc.safetensors" \
+  "<path-to-unet>/<qwen_image>_native_convrot_int8.safetensors" \
   "impact/impact_<stem>.json" \
   --bias_correction \
-  --fp16 "<path-to-unet>/<qwen_image_edit>.safetensors" \
+  --fp16 "<path-to-unet>/<qwen_image>.safetensors" \
   --calib_file "sample/calibration_prompts_128.txt" \
   --clip_path "<path-to-clip>/<qwen2.5-vl-7b>.safetensors" \
   --comfy_path "<path-to-ComfyUI>" \
@@ -156,9 +156,9 @@ python "Qwen_Image/gen_reverse_w4a8.py" <k> \
 ## Step 3 - Trajectory validation (deterministic 25 seeds)
 
 ```bash
-python benchmark/qwen_image_edit_w4a8_traj_compare.py \
-  --fp16 "<path-to-unet>/<qwen_image_edit>.safetensors" \
-  --w4a8 "<path-to-unet>/<qwen_image_edit>_hybrid_w<k>_convrot_w4a8.safetensors" \
+python benchmark/qwen_image_w4a8_traj_compare.py \
+  --fp16 "<path-to-unet>/<qwen_image>.safetensors" \
+  --w4a8 "<path-to-unet>/<qwen_image>_hybrid_w<k>_convrot_w4a8.safetensors" \
   --clip_path "<path-to-clip>/<qwen2.5-vl-7b>.safetensors" \
   --comfy_path "<path-to-ComfyUI>" \
   --steps 25 \

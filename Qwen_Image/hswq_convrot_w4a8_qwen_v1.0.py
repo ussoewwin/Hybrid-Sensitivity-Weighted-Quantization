@@ -100,7 +100,7 @@ except Exception:
 _DEFAULT_GROUPSIZE = 256
 _QUANT_GROUP_SIZE = 16          # W4A8 quant group (comfy_kitchen default)
 _W4A8_CONVROT_GROUPSIZE = 256   # only group the CUDA fused requant supports
-_MODEL_TYPE = "QwenImageEdit-W4A8-v1.0"
+_MODEL_TYPE = "QwenImage-W4A8-v1.0"
 _HADAMARD_CACHE: dict[tuple[int, str, torch.dtype], torch.Tensor] = {}
 
 # Qwen Image Edit DiT — structure-sensitive boundary layers stay in their base dtype.

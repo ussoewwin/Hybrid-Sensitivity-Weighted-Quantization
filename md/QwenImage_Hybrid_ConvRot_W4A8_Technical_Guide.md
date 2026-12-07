@@ -1,8 +1,8 @@
-# Reverse-Method Hybrid ConvRot W4A8 (Qwen Image Edit) — Technical Guide
+# Reverse-Method Hybrid ConvRot W4A8 (Qwen Image) — Technical Guide
 
 **Document version:** 1.1
 **Date:** 2026-12-06
-**Scope:** the Qwen Image Edit hybrid ConvRot W4A8 pipeline, as implemented by:
+**Scope:** the Qwen Image hybrid ConvRot W4A8 pipeline, as implemented by:
 
 | Stage | Script / Module | Output |
 |---|---|---|
@@ -10,10 +10,10 @@
 | Per-layer trajectory impact | `Qwen_Image/diag_impact.py` | `impact/impact_<stem>.json` |
 | Reverse hybrid pack builder | `Qwen_Image/gen_reverse_w4a8.py` | `<model>_hybrid_w<k>_convrot_w4a8.safetensors` |
 | Direct W4A8 pack builder | `Qwen_Image/hswq_convrot_w4a8_qwen_v1.0.py` | every eligible Linear packed W4A8 under the fixed structure blacklist |
-| Acceptance gate | `benchmark/qwen_image_edit_w4a8_traj_compare.py` | per-seed cosines, verdicts |
+| Acceptance gate | `benchmark/qwen_image_w4a8_traj_compare.py` | per-seed cosines, verdicts |
 | Runtime | ComfyUI core | ComfyUI load of the pack |
 
-This document is **Qwen Image Edit-specific**. The Flux1 counterpart is
+This document is **Qwen Image-specific**. The Flux1 counterpart is
 [Reverse-Method Hybrid ConvRot W4A8 (Flux1) — Technical Guide](Flux1_Hybrid_ConvRot_W4A8_Technical_Guide.md),
 the Z-Image reverse-method NVFP4 counterpart is
 [Reverse-Method Hybrid ConvRot NVFP4 (Z Image) — Technical Guide](ZImage_Hybrid_ConvRot_NVFP4_Technical_Guide.md),
@@ -22,7 +22,7 @@ the SD1.5 forward top-$K$ counterpart is
 the SDXL reverse hybrid counterpart is
 [Diag → Reverse Hybrid Quantization (SDXL, v1.1) — Technical Guide](Diag_Reverse_SDXL_v1.1_Technical_Guide.md),
 and the operating procedure is
-[How to quantize Qwen Image Edit - Hybrid ConvRot W4A8](How%20to%20quantize%20Qwen%20Image%20Edit%20-%20Hybrid%20ConvRot%20W4A8.md).
+[How to quantize Qwen Image - Hybrid ConvRot W4A8](How%20to%20quantize%20Qwen%20Image%20Edit%20-%20Hybrid%20ConvRot%20W4A8.md).
 
 **What this document contains and what it does not.** Every structural number below
 (tensor counts, layer counts, shapes, sizes, calibration counts, key deltas) was measured on the
@@ -37,7 +37,7 @@ OFF) measured mean final cosine 0.98122 with 0/25 bifurcated against the native 
 
 ## 1. What this pipeline is (one paragraph)
 
-This pipeline builds a **4-bit hybrid** Qwen Image Edit DiT from a pack that is already
+This pipeline builds a **4-bit hybrid** Qwen Image DiT from a pack that is already
 quantized: the input is the **ConvRot INT8 pack** (every converted layer rotated and packed INT8,
 error near zero), and the builder moves the **r** lowest-impact layers to ConvRot W4A8 in ascending
 order of measured trajectory impact**. The ordering comes from `diag_impact.py`, which replaces
@@ -298,9 +298,9 @@ the next four bits without moving the trajectory".
 
 ## 4. Architecture surface: what is a candidate, and what is protected
 
-Qwen Image Edit is a single-stream DiT made of 2-D Linears (`transformer_blocks.N.*` plus the
+Qwen Image is a single-stream DiT made of 2-D Linears (`transformer_blocks.N.*` plus the
 input/output heads), and it carries **no Conv2d layer at all** — the routing table of the direct
-W4A8 converter records `Conv2d 4D (absent in Qwen Image Edit; kept for completeness)`. Four
+W4A8 converter records `Conv2d 4D (absent in Qwen Image; kept for completeness)`. Four
 properties shape this pipeline:
 
 1. **The candidate set is the artifact's layer list when a pack is given.** `diag_impact.py`
@@ -437,7 +437,7 @@ def run_trajectory(patcher, positive, negative, latent0, *, seed, steps, cfg, sa
 - **Same seed, same noise.** `prepare_noise` is seeded per run, so two runs that use the same
   seed start from identical $x_0$ bit-for-bit, which is what makes a per-layer difference
   meaningful.
-- **Real conditioning, not a synthetic tensor.** Qwen Image Edit needs **one** text encoder, and
+- **Real conditioning, not a synthetic tensor.** Qwen Image needs **one** text encoder, and
   the pipeline loads it with the auto-detected CLIP type on **CPU** (`load_device`, `offload_device`,
   `initial_device` all CPU), encodes the positive and negative conditioning, moves the conditioning
   tensors to CPU, and unloads the encoder before the DiT runs, so the whole GPU belongs to the
@@ -457,7 +457,7 @@ def rel_mse(a: torch.Tensor, b: torch.Tensor) -> float:
 
 - **Defaults:** `--steps 25`, `--seed 42`, `--width 1024`, `--height 1024`, `--cfg 2.5`,
   `--sampler euler`, `--scheduler simple`, `--groupsize 256`. `--cfg 2.5` is the family
-  convention shared with `benchmark/qwen_image_edit_traj_compare.py`; the W4A8 comparator's own
+  convention shared with `benchmark/qwen_image_traj_compare.py`; the W4A8 comparator's own
   default is `1.0` (§9.1), so the gate command passes `--cfg 2.5` explicitly.
 - **Injection is restored in `finally`.** `m.weight.data.copy_(qerr)` … `m.weight.data.copy_(w0)`
   so one failed trajectory cannot leak into the next layer's measurement.
@@ -793,7 +793,7 @@ into the reverse converter would subtract a second delta from layers that alread
 
 ---
 
-## 9. The deterministic 25-seed gate (`benchmark/qwen_image_edit_w4a8_traj_compare.py`)
+## 9. The deterministic 25-seed gate (`benchmark/qwen_image_w4a8_traj_compare.py`)
 
 ### 9.1 Fixed configuration
 
@@ -853,7 +853,7 @@ INT8. Measured against the native all-W4A8 pack on the same seed set:
 | Bifurcated seeds | **0/25** | 3/25 |
 
 The per-seed table and the score log are in
-[Qwen Image Edit ConvRot W4A8 Benchmark Test Results](../benchmark%20result/benchmark_qwen_image_w4a8.md)
+[Qwen Image ConvRot W4A8 Benchmark Test Results](../benchmark%20result/benchmark_qwen_image_w4a8.md)
 and `benchmark result/qwen-image-w4a8.txt`.
 
 What **is** measured, all on the reference checkpoint:
@@ -1022,7 +1022,7 @@ $$\text{saving}(N,K)=(NK+4N)-\left(\tfrac{NK}{2}+\tfrac{NK}{16}+4N+64\right)=\tf
 4. Optional Card 1: add `--bias_correction --fp16 <base> --calib_file <prompts> --clip_path
    <qwen2.5-vl-7b> --comfy_path <ComfyUI> --num_calib_samples 32 --num_inference_steps 25`;
    confirm the printed `applied` count is non-zero (the run aborts otherwise).
-5. Gate: `benchmark/qwen_image_edit_w4a8_traj_compare.py --fp16 <base> --w4a8 <hybrid> --clip_path
+5. Gate: `benchmark/qwen_image_w4a8_traj_compare.py --fp16 <base> --w4a8 <hybrid> --clip_path
    <qwen2.5-vl-7b> --comfy_path <ComfyUI> --steps 25 --cfg 2.5`; read the summary block for mean,
    min, same-image and bifurcated counts (this comparator prints no GATE footer).
 6. If the gate fails, move k and repeat from 3; reject any k with a bifurcated seed.

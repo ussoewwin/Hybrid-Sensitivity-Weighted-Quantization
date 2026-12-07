@@ -11,7 +11,7 @@ ComfyUI attention. Default ``sdpa`` leaves both branches on ComfyUI attention.
 Reuses benchmark/qi_int8_bench.py for ComfyUI bootstrap / model loading / prompt encoding.
 
 Usage:
-    python benchmark/qwen_image_edit_traj_compare.py \
+    python benchmark/qwen_image_traj_compare.py \
         --fp16 <bf16.safetensors> --int8 <convrot_int8.safetensors> \
         --clip_path <clip.safetensors> --comfy_path <ComfyUI-master> \
         [--seeds "42,1337,7,2024,555"] [--steps 12] [--cfg 2.5]

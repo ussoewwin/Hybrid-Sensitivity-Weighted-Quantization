@@ -22,7 +22,7 @@ This script is the FULL ConvRot converter (default ON):
   Never scalar+stamp on ConvRot layers. Use --no-convrot only to pack plain INT8.
 
 Post-convert bench (default ON): after save, subprocess
-  benchmark/qwen_image_edit_traj_compare.py (--fp16 <input> --int8 <output>
+  benchmark/qwen_image_traj_compare.py (--fp16 <input> --int8 <output>
   --clip_path --comfy_path; tokenizer from ComfyUI-bundled qwen25_tokenizer;
   steps / seeds / cfg / sampler are the script defaults). Pass --no-bench to skip.
 """
@@ -608,7 +608,7 @@ def run_post_convert_qi_int8_bench(
     comfy_path: str,
     vae_path: str | None = None,
 ) -> int:
-    """After save: subprocess benchmark/qwen_image_edit_traj_compare.py with its defaults.
+    """After save: subprocess benchmark/qwen_image_traj_compare.py with its defaults.
 
     Bench argv: --fp16 <input> --int8 <INT8> --clip_path --comfy_path.
     Steps (25), the fixed 25-seed set, cfg, sampler and scheduler are the
@@ -625,7 +625,7 @@ def run_post_convert_qi_int8_bench(
     if vae_path:
         print(
             "[FATAL] Post-convert bench takes no --vae: "
-            "benchmark/qwen_image_edit_traj_compare.py compares latents only"
+            "benchmark/qwen_image_traj_compare.py compares latents only"
         )
         return 1
     if not os.path.isfile(fp16_path):
@@ -664,7 +664,7 @@ def run_post_convert_qi_int8_bench(
     ]
 
     print("=" * 60)
-    print("[*] Post-convert QI INT8 bench: benchmark/qwen_image_edit_traj_compare.py (script defaults)")
+    print("[*] Post-convert QI INT8 bench: benchmark/qwen_image_traj_compare.py (script defaults)")
     print("    " + " ".join(cmd))
     print("=" * 60)
     completed = subprocess.run(cmd, check=False)
@@ -988,7 +988,7 @@ if __name__ == "__main__":
         type=str,
         default=None,
         help=(
-            "Not accepted: benchmark/qwen_image_edit_traj_compare.py compares "
+            "Not accepted: benchmark/qwen_image_traj_compare.py compares "
             "latents and takes no --vae"
         ),
     )
@@ -997,7 +997,7 @@ if __name__ == "__main__":
         action=argparse.BooleanOptionalAction,
         default=True,
         help=(
-            "After save, run benchmark/qwen_image_edit_traj_compare.py with its "
+            "After save, run benchmark/qwen_image_traj_compare.py with its "
             "defaults (requires --clip_path/--comfy_path; steps 25, the fixed 25 seeds). "
             "Pass --no-bench to skip."
         ),
@@ -1078,4 +1078,4 @@ if __name__ == "__main__":
             sys.exit(bench_rc)
     else:
         print("[*] Post-convert bench skipped (--no-bench)")
-
+
