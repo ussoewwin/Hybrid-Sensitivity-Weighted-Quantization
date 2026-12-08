@@ -1,6 +1,6 @@
 # How to quantize MOSS-Image
 
-Use **native ConvRot INT8** via CLI (`moss/native_convert_int8_moss.py`).
+Use **HSWQ v1.0** (`moss/hswq_convrot_int8_moss_v1.0.py`) as the main path for this family: it carries the ConvRot INT8 pack plus the data-driven sensitivity protection, and `--keep_sensitive M` is required to make that protection act. `moss/native_convert_int8_moss.py` is the plain all-INT8 baseline it builds on - the same pack the v1.0 converter writes when `--keep_sensitive` is omitted.
 
 The post-convert fidelity benchmark is **latent-space trajectory divergence** (per-step cosine + bifurcation detection) with the deterministic 25-seed set, which is a stronger measure than decoded SSIM for quantization accuracy.
 
