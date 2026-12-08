@@ -72,6 +72,17 @@ DualMonitor calibration, Card 1 bias correction and data-driven sensitivity prot
 the same ConvRot INT8 pack. It detects MOSS-Image by the same signature
 (`shared_block_modulation.weight` + `layers.0.proj.ffn_up_gate.weight`) and is fatal on failure.
 
+**`--keep_sensitive M` is required, not optional.** Without it the converter packs exactly the same
+ConvRot-eligible layers as the native converter, so the result *is* the native pack: on a synthetic
+MOSS checkpoint the two converters produced byte-identical files (same size, same SHA-256, every
+tensor equal) with `--keep_sensitive` omitted. Only `--keep_sensitive` makes the measured
+sensitivity act on the pack — it keeps the top M layers of the DualMonitor $E[x^2]$ × HistMSE
+composite ranking in their original dtype, so M layers fewer are INT8. Each protected layer trades
+a 1-byte int8 weight (plus a 4-byte per-out-channel scale and its `.comfy_quant` entry) for a
+2-byte FP16/BF16 weight, so the pack grows by about one byte per weight element minus the dropped
+scale bytes — `+15,203 B` for 3 protected layers (17,408 weights) on a synthetic checkpoint. A pack
+built without it is not an HSWQ pack.
+
 ### Prerequisites for calibration
 
 1. **Calibration prompts:** a text file, one prompt per line.
@@ -80,33 +91,39 @@ the same ConvRot INT8 pack. It detects MOSS-Image by the same signature
 3. **ComfyUI path:** a root that contains `comfy/ldm/moss_image/model.py`.
 4. **VRAM:** the CLIP is encoded first and unloaded, then the DiT is loaded for the DualMonitor
    sweep; 16 GB is the working minimum.
+5. **`--keep_sensitive M`:** the protection count. It is what turns the conversion into HSWQ, and it
+   forces the DualMonitor run, so items 1–3 are needed whenever it is given. Omitting it while
+   keeping the paths does not protect anything — the run just costs the calibration time.
 
-### 1. Standard HSWQ ConvRot INT8 (Card 1 bias correction ON)
+### 1. Standard HSWQ ConvRot INT8 (Card 1 ON + sensitivity protection)
 
 ```bash
 python "moss/hswq_convrot_int8_moss_v1.0.py" \
   --model "<path-to-unet>/<moss>.safetensors" \
-  --output "<path-to-unet>/<moss>_hswq_convrot_int8_1on.safetensors" \
+  --output "<path-to-unet>/<moss>_hswq_convrot_int8_1on_k15.safetensors" \
   --calib_file "sample/calibration_prompts_128.txt" \
   --clip_path "<path-to-clip>/qwen3.5-9b_convrot_int8.safetensors" \
   --comfy_path "<path-to-ComfyUI>" \
   --num_calib_samples 32 \
   --num_inference_steps 25 \
+  --keep_sensitive 15 \
   --per_channel_int8 \
   --bias_correction
 ```
 
 ### 2. Card 1 OFF (`1off`)
 
-The same command without `--bias_correction`. DualMonitor still runs when `--calib_file` and
-`--clip_path` are given; only the bias delta is skipped.
+The same command without `--bias_correction`. `--keep_sensitive` stays in the command: Card 1 OFF
+drops the bias delta only, not the protection. DualMonitor still runs because `--keep_sensitive`
+forces it.
 
-### 3. Data-driven sensitivity protection
+### 3. How many layers to protect (`M`)
 
-`--keep_sensitive M` reverts the top M layers of the
-DualMonitor $E[x^2]$ × HistMSE composite ranking back to their original dtype after the ConvRot
-INT8 pass. The flag forces the DualMonitor run and needs the two calibration paths. It defaults to 0,
-so a run without it protects nothing and matches the native pack.
+`--keep_sensitive M` reverts the top M layers of the DualMonitor $E[x^2]$ × HistMSE composite
+ranking to their original dtype after the ConvRot INT8 pass. `M` is a per-checkpoint search value,
+not a method constant — the same role `K` plays for SD1.5. Raising it keeps more of the top-error
+layers out of INT8 (the pack gets larger and closer to the FP16 base); lowering it shrinks the pack
+toward the all-INT8 pack.
 
 ```bash
 python "moss/hswq_convrot_int8_moss_v1.0.py" \
@@ -119,11 +136,16 @@ python "moss/hswq_convrot_int8_moss_v1.0.py" \
   --per_channel_int8
 ```
 
+**No MOSS-Image sweep of `M` is recorded in this repository yet.** Treat 15 as an example value,
+not a measured optimum for this family, and gate the pack with the 25-seed trajectory comparison
+before publishing it. The ranking is printed per layer (`[keep_sensitive] Reverting top …`), so the
+sweep is read directly from a run's own log.
+
 ### What MOSS-Image differs from the other families in
 
-- **No structure blacklist.** `_is_blacklisted` returns `False` for every key: every ConvRot-eligible
-  DiT Linear is packed and non-diffusion tensors keep their dtype. There is no `first.` / `last.` /
-  `mod.` / `norm` / `projector` exclusion list on this family.
+- **No structure blacklist.** Every ConvRot-eligible DiT Linear is packed and non-diffusion tensors
+  keep their dtype. There is no `first.` / `last.` / `mod.` / `norm` / `projector` exclusion list on
+  this family.
 - **Card 1 does apply.** The reference checkpoint carries 16 bias tensors, and the 2-D Linear blocks
   that get quantized carry bias (`text_embedder.blocks.{0,1}.{qkv,proj,ffn_gate,ffn_up,ffn_down}`,
   `text_embedder.proj`, `time_embedding.0`, `time_embedding.2`, `video_embedder`). The delta
@@ -137,9 +159,13 @@ python "moss/hswq_convrot_int8_moss_v1.0.py" \
 
 The native path on the published checkpoint reports `Converted layers: 185, Kept (other): 193`,
 10,164,663,992 B → 5,088,552,570 B (≈ 50 % of the FP16 base), and the 25-seed trajectory gate
-mean final cosine **0.97779**, min 0.92547, 0/25 bifurcated. The HSWQ v1.0 pack carries the same
-185 layers; its own calibration and gate numbers are re-measured per checkpoint and are not
-inherited from the native run.
+mean final cosine **0.97779**, min 0.92547, 0/25 bifurcated. Those are the all-INT8 numbers: they
+are what `moss/native_convert_int8_moss.py` produces, and also what the HSWQ v1.0 converter
+produces when `--keep_sensitive` is omitted.
+
+An HSWQ pack carries **185 − min(M, 185)** INT8 layers, because those layers stay in their original
+dtype; `M` above the ranked pool protects the whole pool. Its own calibration and gate numbers are
+re-measured per checkpoint and are not inherited from the native run.
 
 ---
 
