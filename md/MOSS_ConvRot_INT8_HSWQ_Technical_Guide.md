@@ -12,9 +12,8 @@
 | Acceptance gate | `benchmark/moss_int8_traj_compare.py` | per-seed cosines, verdicts, `GATE: … PASS/FAIL` |
 | Runtime | ComfyUI core mixed-precision ops | `int8_tensorwise` + `convrot` |
 
-This document is **MOSS-Image-specific**. The Z-Image 4-bit counterpart is
-[Reverse-Method Hybrid ConvRot NVFP4 (Z Image, v1.1) — Technical Guide](ZImage_Hybrid_ConvRot_NVFP4_Technical_Guide.md),
-and the operating procedure is [How to quantize MOSS-Image](How%20to%20quantize%20MOSS-Image.md).
+This document is **MOSS-Image-specific**. The operating procedure is
+[How to quantize MOSS-Image](How%20to%20quantize%20MOSS-Image.md).
 Measured results are in [MOSS-Image ConvRot INT8 Benchmark Test Results](../benchmark%20result/benchmark_moss_int8.md).
 
 §2 derives every object the pipeline computes from the code itself — the Hadamard matrices, the
@@ -405,7 +404,7 @@ same-image. The gate then applies
 
 $$\text{PASS} \iff \overline{\cos_T} \ge 0.95 \;\wedge\; \#\{\text{bifurcated}\} = 0$$
 
-and prints the verdict itself — unlike the Z-Image comparator, this script owns the rule.
+and prints the verdict itself: this script owns the rule.
 
 ### 2.13 What the pack does not contain
 
