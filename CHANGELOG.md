@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.6.1
+
+**The MOSS-Image HSWQ ConvRot INT8 quantization method published as a how-to** - `md/How to quantize MOSS-Image.md` carries the v1.0 pipeline from model detection to the ComfyUI node, and states the one flag that makes the conversion HSWQ rather than a plain all-INT8 pack.
+
+- **The method:** `moss/hswq_convrot_int8_moss_v1.0.py` packs every ConvRot-eligible DiT Linear and then reverts the top M layers of the DualMonitor $E[x^2]$ x HistMSE composite ranking to their original dtype; `--keep_sensitive M` is required, the pack carries 185 - min(M, 185) INT8 layers, and M is a per-checkpoint search value for which no sweep is recorded yet. Card 1 bias correction applies to the 16 layers that carry bias (`no_bias=169`).
+
+- **The baseline:** `moss/native_convert_int8_moss.py` is the plain all-INT8 pack the v1.0 converter writes when `--keep_sensitive` is omitted; on the published checkpoint it reports 185 converted layers and 10,164,663,992 B -> 5,088,552,570 B (about 50% of the FP16 base).
+
+- **The measured result:** the 25-seed latent-trajectory run (`benchmark result/moss_int8_traj_25.json`) gives mean final cosine 0.97779, min 0.92547, max 0.99907, same-image 16/25 and 0/25 bifurcated.
+
+Release notes: [v2.6.1](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization/releases/tag/v2.6.1)
+
 ## v2.6.0
 
 **The MOSS-Image HSWQ ConvRot INT8 quantization theory published as a technical guide** - `md/MOSS_ConvRot_INT8_HSWQ_Technical_Guide.md` derives every object the converter computes from the code itself and states, for each, the value measured on the reference artifact.
