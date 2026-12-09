@@ -13,15 +13,7 @@
 | Acceptance gate | `benchmark/qwen_image_w4a8_traj_compare.py` | per-seed cosines, verdicts |
 | Runtime | ComfyUI core | ComfyUI load of the pack |
 
-This document is **Qwen Image-specific**. The Flux1 counterpart is
-[Reverse-Method Hybrid ConvRot W4A8 (Flux1) — Technical Guide](Flux1_Hybrid_ConvRot_W4A8_Technical_Guide.md),
-the Z-Image reverse-method NVFP4 counterpart is
-[Reverse-Method Hybrid ConvRot NVFP4 (Z Image) — Technical Guide](ZImage_Hybrid_ConvRot_NVFP4_Technical_Guide.md),
-the SD1.5 forward top-$K$ counterpart is
-[Diag Impact → Forward Top-K Hybrid Quantization (SD1.5, v1.1) — Technical Guide](Diag_Impact_SD1.5_v1.1_Technical_Guide.md),
-the SDXL reverse hybrid counterpart is
-[Diag → Reverse Hybrid Quantization (SDXL, v1.1) — Technical Guide](Diag_Reverse_SDXL_v1.1_Technical_Guide.md),
-and the operating procedure is
+This document is **Qwen Image-specific**. The operating procedure is
 [How to quantize Qwen Image - Hybrid ConvRot W4A8](How%20to%20quantize%20Qwen%20Image%20-%20Hybrid%20ConvRot%20W4A8.md).
 
 **What this document contains and what it does not.** Every structural number below
@@ -401,11 +393,9 @@ The measurement must inject the layer the pack actually ships. The deployed pack
 weight rotated and the kernel rotates the activation online, so the layer's effective weight is
 $W_q$ of §2.6, which is $W$ up to the INT8 reconstruction error. Injecting that equivalent weight
 into the plain base module reproduces exactly the layer the pack ships, and
-$\varepsilon_I = W_q − W$ is the true ConvRot INT8 error of that layer. The same argument is
-measured on a synthetic weight in the Flux1 counterpart of this guide (`cos(W_q, W) = 0.999973`
-with the un-rotation and `0.072427` without it); injecting the rotated tensor measures a **basis
-mismatch**, not the quantization, and the ranking it produces is not a ranking of quantization
-error.
+$\varepsilon_I = W_q − W$ is the true ConvRot INT8 error of that layer. Measured on a synthetic weight, `cos(W_q, W) = 0.999973` with the un-rotation and `0.072427`
+without it; injecting the rotated tensor measures a **basis mismatch**, not the quantization,
+and the ranking it produces is not a ranking of quantization error.
 
 ### 5.2 Trajectory loop and the per-step metric
 

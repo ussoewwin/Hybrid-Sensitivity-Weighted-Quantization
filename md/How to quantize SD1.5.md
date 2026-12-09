@@ -120,8 +120,7 @@ python sd1.5/diagimpact_sd15.py `
 ```
 
 - 25 steps by default: that is SD1.5's production step count, the same one the
-  acceptance gate and the calibration use. 12 is the Z-Image/NVFP4 default and
-  is too short here.
+  acceptance gate and the calibration use.
 - Writes `impact/impact_sd15_traj_<model stem>.json` when `--out` is omitted.
 - Measured cost on one consumer GPU: **one 25-step trajectory is 0.98 s**, so
   282 layers x 2 seeds is 553 s of trajectory time (**about 9 minutes**); the measured end-to-end

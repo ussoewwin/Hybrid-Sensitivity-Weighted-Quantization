@@ -9,10 +9,7 @@
 **Pack.** `models/model_patches/qwen_image_canny_diffsynth_controlnet_hswq_convrot_int8.safetensors` (1083.3 MB, **−49.9 %**)
 **SHA256.** `C2899255252B81FD64EF2FAE0FBFD86E1496BA04CF10CC95FE45679120F1C996`
 
-The same architecture backs the `depth` and `inpaint` siblings
-(`qwen_image_depth_diffsynth_controlnet`, `qwen_image_inpaint_diffsynth_controlnet`,
-both 1083.8 MB packs). The method and the layer layout are identical; the
-ranking below is this checkpoint's.
+The method and the layer layout below are this checkpoint's own.
 
 ---
 

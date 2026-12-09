@@ -9,9 +9,7 @@
 **Pack.** `models/model_patches/qwen_image_inpaint_diffsynth_controlnet_hswq_convrot_int8.safetensors` (1083.3 MB, **−49.9 %**)
 **SHA256.** `471B6AFFC7FCEDAFB9940FAFD6354DD6EB5FAC5705E647029C90598C407C82D3`
 
-The `canny` and `depth` siblings share this architecture and the same load path;
-see `md/QwenImageDiffsynthControlnet_ConvRot_INT8_ModelPatch_Guide.md` for the
-method walkthrough and the canny numbers. This guide carries this checkpoint's.
+This guide carries this checkpoint's own numbers and its own method walkthrough.
 
 ---
 

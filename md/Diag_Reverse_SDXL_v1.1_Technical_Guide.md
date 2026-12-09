@@ -13,8 +13,7 @@
 | Automation driver | `sdxl/auto_reverse_int8_sdxl.py` |
 | Gate | `benchmark/sdxl_int8_traj_compare.py` |
 
-This revision is **SDXL-only**: the Krea2 counterpart is documented separately, and the Z Image NVFP4
-variant has its own how-to.
+This revision is **SDXL-only**.
 
 **Companion documents:** [Trajectory-Sensitivity Impact Ranking — Technical Guide](diag_impact_trajectory_sensitivity_technical_guide.md)
 (the universal theory: interaction terms, nonlinear amplification, marginal effects),

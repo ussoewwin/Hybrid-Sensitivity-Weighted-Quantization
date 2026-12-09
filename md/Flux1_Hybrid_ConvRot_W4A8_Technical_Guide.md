@@ -13,13 +13,7 @@
 | Acceptance gate | `benchmark/flux1_convrot_w4a8_traj_compare.py` | per-seed cosines, verdicts |
 | Runtime | ComfyUI core + `ComfyUI-HSWQ-Loader-and-Tools` | ComfyUI load of the pack; the loader adds the LoRA residual |
 
-This document is **Flux1-specific**. The Z-Image reverse-method NVFP4 counterpart is
-[Reverse-Method Hybrid ConvRot NVFP4 (Z Image, v1.1) — Technical Guide](ZImage_Hybrid_ConvRot_NVFP4_Technical_Guide.md),
-the SD1.5 forward top-$K$ counterpart is
-[Diag Impact → Forward Top-K Hybrid Quantization (SD1.5, v1.1) — Technical Guide](Diag_Impact_SD1.5_v1.1_Technical_Guide.md),
-the SDXL reverse hybrid counterpart is
-[Diag → Reverse Hybrid Quantization (SDXL, v1.1) — Technical Guide](Diag_Reverse_SDXL_v1.1_Technical_Guide.md),
-and the operating procedure is
+This document is **Flux1-specific**. The operating procedure is
 [How to quantize Flux1 - Hybrid ConvRot W4A8](How%20to%20quantize%20Flux1%20-%20Hybrid%20ConvRot%20W4A8.md).
 Measured results are in
 [Flux1 ConvRot W4A8 Benchmark Test Results](../benchmark%20result/benchmark_flux1_w4a8.md).
@@ -365,10 +359,10 @@ def rel_mse(a: torch.Tensor, b: torch.Tensor) -> float:
     return float(((a - b) ** 2).sum() / (b ** 2).sum())
 ```
 
-  The pipeline records every step and scores the mean. That is a deliberate difference from the
-  Z-Image pipeline, which scores the terminal latent only: here a layer whose error appears
-  mid-trajectory and is partly absorbed later still contributes to the score, and the score
-  stays aligned with the per-step divergence the gate prints.
+  The pipeline records every step and scores the mean rather than the terminal latent only,
+  so a layer whose error appears mid-trajectory and is partly absorbed later still
+  contributes to the score, and the score stays aligned with the per-step divergence the
+  gate prints.
 
 - **Defaults:** `--steps 25`, `--seed 42` (comma-separated list; the stored impact is the mean over
   the seeds, §2.10), `--width 1024`, `--height 1024`, `--cfg 1.0`, `--sampler euler`,
@@ -395,10 +389,9 @@ good is the finished pack".
 
 For every seed the script runs one pristine trajectory and then one trajectory per candidate, so
 the total is `len(seeds) × (1 + candidates)` runs of the full `steps`-step production sampler. On a
-228-layer ranking at 25 steps with one seed that is 229 full sampling runs. The step count is not
-lowered here the way Z-Image's calibration lowers it to 4, because the ranking has to agree with
-the gate's production trajectory and the gate runs 25 steps; the cost is therefore the price of
-measuring the same path twice. `torch.backends.cudnn.deterministic` is pinned to `True` and
+228-layer ranking at 25 steps with one seed that is 229 full sampling runs. The step count is kept at the production value, because the ranking has to agree with
+the gate's production trajectory and the gate runs 25 steps; the cost is therefore the price
+of measuring the same path twice. `torch.backends.cudnn.deterministic` is pinned to `True` and
 `cudnn.benchmark` to `False` for the whole measurement, and a `[vram]` line is printed after the
 baseline load, after the pristine run and after the measurement.
 

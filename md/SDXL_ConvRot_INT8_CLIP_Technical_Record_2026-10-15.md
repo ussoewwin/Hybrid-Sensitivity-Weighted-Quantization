@@ -192,8 +192,8 @@ kept-as-is (norms/biases/1D).
   `sys.modules`); the shared `patches/comfy_quant_int8.py` keeps its other code
   unchanged and only the SDXL INT8 branch arms it.
 * The wrapper refuses to act unless the state dict actually carries
-  `conditioner.embedders.*` `.comfy_quant` layers. SD1.5 / SD3 / FLUX / Z Image /
-  Krea2 / Qwen never match this shape.
+  `conditioner.embedders.*` `.comfy_quant` layers, which is the shape this family's
+  checkpoint-embedded text encoders produce.
 * SD1.5 has its own module (`nodes/sd1.5 int8/comfy_quant_int8.py`); the two
   families branch via distinct weight markers (`SDXL ConvRot INT8` vs the SD1.5
   path) and never share a code path.

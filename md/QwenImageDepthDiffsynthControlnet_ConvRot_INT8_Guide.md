@@ -9,9 +9,7 @@
 **Pack.** `models/model_patches/qwen_image_depth_diffsynth_controlnet_hswq_convrot_int8.safetensors` (1083.3 MB, **−49.9 %**)
 **SHA256.** `7B82A9360169FA99524C03BCF913CE63713930174AD1FC332E553E5646BAD44C`
 
-The `canny` and `inpaint` siblings share this architecture and the same load
-path; see `md/QwenImageDiffsynthControlnet_ConvRot_INT8_ModelPatch_Guide.md` for
-the full method walkthrough. This guide carries this checkpoint's numbers.
+This guide carries this checkpoint's own numbers and its own method walkthrough.
 
 ---
 
@@ -76,8 +74,7 @@ channels, no mask) - the same shape as the canny variant, unlike inpaint's
 `[3072, 68]`. Both measurement harnesses derive the latent channel count from
 `img_in.in_features // 4`, so one script serves the whole family.
 
-No key conversion happens on load (only the Z-Image branch runs
-`z_image_convert`), so the pack carries the plain checkpoint names.
+No key conversion happens on load, so the pack carries the plain checkpoint names.
 
 ---
 

@@ -13,10 +13,7 @@
 | Acceptance gate | `benchmark/zi_convrot_nvfp4_traj_compare.py` | per-seed cosines, verdicts, gate verdict |
 | Runtime loader | `ComfyUI-HSWQ-Loader-and-Tools` | ComfyUI load of the pack |
 
-This document is **Z-Image-specific**. The SD1.5 forward top-$K$ counterpart is
-[Diag Impact → Forward Top-K Hybrid Quantization (SD1.5, v1.1) — Technical Guide](Diag_Impact_SD1.5_v1.1_Technical_Guide.md),
-the SDXL reverse hybrid counterpart is [Diag → Reverse Hybrid Quantization (SDXL, v1.1) — Technical Guide](Diag_Reverse_SDXL_v1.1_Technical_Guide.md),
-and the operating procedure is [How to create Hybrid ConvRot NVFP4 from ConvRot INT8 (Z Image, Reverse Method)](How%20to%20quantize%20Z%20Image%20-%20Hybrid%20ConvRot%20NVFP4.md).
+This document is **Z-Image-specific**. The operating procedure is [How to create Hybrid ConvRot NVFP4 from ConvRot INT8 (Z Image, Reverse Method)](How%20to%20quantize%20Z%20Image%20-%20Hybrid%20ConvRot%20NVFP4.md).
 Measured results are in [Z-Image ConvRot Hybrid NVFP4 Benchmark Test Results](../benchmark%20result/benchmark_zi_nvfp4.md).
 
 §2 derives every object the pipeline computes from the code itself — the Hadamard matrices and
