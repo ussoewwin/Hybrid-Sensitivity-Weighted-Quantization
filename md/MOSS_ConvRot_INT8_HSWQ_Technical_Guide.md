@@ -80,7 +80,14 @@ $$h_4 = \begin{bmatrix} 1 & 1 & 1 & -1 \\ 1 & 1 & -1 & 1 \\ 1 & -1 & 1 & 1 \\ -1
 with three properties enforced in code:
 
 - **Order must be a power of 4.** `build_hadamard` rejects `size < 4`, non-powers-of-two, and any size whose base-4 logarithm is not integral (`math.log(size, 4) % 1 != 0`). Order 8, 32 and 512 are therefore rejected even though they are powers of two.
-- **Built in `float32`, before any cast.** The matrix is constructed and normalized in `float32` and only then cast to the weight's dtype at the multiply (`h_matrix.T.to(dtype=weight.dtype, device=weight.device)`). Building the Kronecker product in a narrow dtype loses orthonormality before the rotation is applied.
+- **Built in `float32`, before any cast.** The matrix is constructed and normalized in `float32` and
+  only then cast to the weight's dtype at the multiply (`h_matrix.T.to(dtype=weight.dtype,
+  device=weight.device)`). Because every entry of $H_n$ is exactly $\pm 1/\sqrt{n}$ and
+  $1/\sqrt{4^k} = 2^{-k}$ is a power of two, the cast is **lossless** for every accepted order:
+  measured in `float64`, $\|H-H^\top\|_\infty = 0$, $\|HH^\top - I\|_\infty = 0$ and
+  $\|H^2 - I\|_\infty = 0$ at $n \in \{4,16,64,256\}$, and the `bfloat16` cast reproduces the same
+  three zeros exactly. The `float32` construction is therefore a portability choice, not a
+  correctness requirement on this matrix.
 - **Cached per (size, device, dtype).** `_HADAMARD_CACHE` holds one matrix per key; the cache is process-local and never written to disk — the pack stores no rotation matrix, only the stamp.
 
 The same `h4` seed, the same Kronecker recursion and the same `1/sqrt(n)` normalization are what
@@ -109,6 +116,15 @@ consequences follow, and each is enforced somewhere in the pipeline:
    **distribution** of the entries — which is what the quantizer sees (§3.1) — never the scale of
    the layer.
 
+Measured on this machine with the converter's own `build_hadamard` / `rotate_weight` in `float64`,
+$K \in \{256, 768\}$ (one and three groups) and random $64 \times K$ weights against random
+$7 \times K$ activations: the relative difference between $x'W_{\text{rot}}^\top$ and $xW^\top$ is
+**1.4e-15 – 1.5e-15**, and $\lVert W_{\text{rot}}\rVert / \lVert W\rVert = 1.000000000000$. The
+activation side uses $x' = xH$ per group — the same convention `comfy_kitchen`'s `_rotate_activation`
+implements (`x_grouped @ h`) — and since $H$ is symmetric at every accepted order,
+$\lVert xH - xH^\top \rVert_\infty$ is **2.0e-15**: the two conventions coincide numerically, so
+neither side can be "the wrong transpose" without producing a real error.
+
 ### 2.4 Group size: the power-of-4 divisor rule
 
 ```python
@@ -124,8 +140,8 @@ def convrot_group_size_for_features(n, preferred=256):
 ```
 
 The rule returns the **largest power of 4 not greater than `preferred` that divides `in_features`**,
-or `None` when `in_features < 4` or no such divisor exists. `profile(n)` walks
-$256 \to 64 \to 16 \to 4$ and stops at the first divisor. Measured on the reference pack, the
+or `None` when `in_features < 4` or no such divisor exists. The loop walks $256 \to 64 \to 16 \to 4$
+and stops at the first divisor. Measured on the reference pack, the
 prediction and the stamp agree on **all 153** INT8 layers (0 mismatches):
 
 | `in_features` $K$ | Layers | Predicted $g$ | Stamped $g$ | Which tensors |
@@ -151,18 +167,22 @@ Both quantizers are symmetric (`q ∈ [-127, 127]`, no zero-point) and both stor
 
 $$\text{amax} = \max(\lvert W \rvert, 10^{-6}), \quad s = \frac{\text{amax}}{127}, \quad q = \operatorname{clamp}\!\left(\operatorname{round}\!\left(\frac{W}{s}\right), -127, 127\right)$$
 
-The clamp is applied **after** rounding. An entry with $|W| > \text{amax}$ cannot occur, because
-`amax` is the maximum of $|W|$ — but a tie at the boundary rounds to 128 before the clamp and lands
-on 127, so the reconstruction of the largest entry is one step low rather than out of range.
+The clamp is applied **after** rounding, but on this formula it never fires: `amax` is the maximum of
+$|W|$, so $|W|/s \le 127$ for every entry, and the post-round clamp is a safety net rather than the
+working mechanism. Measured on a random 128×512 tensor: `max|W/s| = 127.000000000`, the largest
+rounded code is **127**, and `max|W - q·s| = 3.543e-03` against $s/2 = 3.543e-03$ — the half-step
+bound of §2.6 is attained, not merely satisfied.
 
 **Channelwise** (every ConvRot layer, and plain layers with `--per_channel_int8`):
 
 $$\text{amax}_o = \max\!\left(\max_{k}\lvert W_{o,k}\rvert,\, 10^{-6}\right), \quad s_o = \frac{\text{amax}_o}{127}, \quad q_o = \operatorname{clamp}\!\left(\operatorname{round}\!\left(\frac{\operatorname{clamp}(W_o,\, \pm\text{amax}_o)}{s_o}\right), -127, 127\right)$$
 
 with the reduction over every non-output axis, so the scale shape is `[O, 1]` for a 2-D `Linear`
-and `[O, 1, 1, 1]` for a 4-D `Conv2d`. Here the clamp to $\pm\text{amax}_o$ happens **before** the
-divide, so $|q_o| \le 127$ is guaranteed by construction and the post-round clamp is a safety net
-rather than the working mechanism.
+and `[O, 1, 1, 1]` for a 4-D `Conv2d`. The clamp to $\pm\text{amax}_o$ sits **before** the divide, so
+$|q_o| \le 127$ is guaranteed by construction and the post-round clamp is a safety net. Measured on the
+same tensor: the largest code is **127**, `max(amax_o / s_o) = 127.000007629` (float32 rounding of
+$127$), the pre-clamp changes **0** entries, and `max(err_row - s/2) = -2.678e-09` — the half-step
+bound holds on every row.
 
 The two forms differ in what a single outlier costs:
 
@@ -173,11 +193,13 @@ The two forms differ in what a single outlier costs:
 | Storage overhead | 4 B per tensor | 4 B per output channel |
 | Measured on the reference pack | 0 layers | 153 layers, 5,341,696 B of scales |
 
-The channelwise form is what the ConvRot runtime expects: `comfy_kitchen`'s per-channel dequant
-reads a scale of shape `[O, 1]` for a rotated `Linear`, so the quantization axis and the dequant
-axis are the same axis. Using tensorwise on a ConvRot layer would still load (the format tag is the
-same) but the dequant would broadcast a scalar against a per-row scale, and the reconstruction would
-not be the one the converter computed.
+The channelwise form is not a preference on this family — it is a hard requirement of the format.
+`comfy_kitchen`'s own `TensorWiseINT8Layout.quantize` raises `convrot is only supported when
+per_channel is True` whenever `convrot=True`, and its dequant path branches on the scale shape
+(`weight_scale.numel() == 1 and not convrot` is the tensorwise case). A ConvRot layer therefore
+cannot be produced with a scalar scale by the same layout that reads it, which is why the converter's
+ConvRot branch calls `pack_channelwise` unconditionally and `--per_channel_int8` exists only for the
+*plain* branch. The quantization axis and the dequant axis are the same axis.
 
 ### 2.6 The dequantization identity and the pack layout
 
@@ -231,9 +253,11 @@ the increment:
 
 $$\mu^{(n+1)}_j = \frac{\mu^{(n)}_j n + \mu_j w}{n + w}, \qquad \sigma^{2,(n+1)}_j = \frac{\sigma^{2,(n)}_j n + \sigma^2_j w}{n + w}, \qquad n \leftarrow n + w$$
 
-The scalar output statistics are accumulated the same way (`output_sum`, `output_sq_sum`) and are
-recorded but not consumed by the protection ranking. Non-finite means are dropped rather than
-stored: `update` takes `mean_val`, `sq_mean_val` and only adds them `if math.isfinite(...)`.
+The scalar output statistics are accumulated with the same weighted-mean form
+(`output_sum`, `output_sq_sum`) and are **never read**: the only occurrences in the converter are the
+four accumulation sites, so they cost a little compute and contribute nothing to Card 1 or to the
+ranking. Non-finite means are dropped rather than stored: `update` takes `mean_val`, `sq_mean_val`
+and only adds them `if math.isfinite(...)`.
 
 Two properties of this definition matter downstream:
 
@@ -275,7 +299,11 @@ $$\mu' = \mu H, \qquad \Delta b = -\,\big(\hat{W}_{\text{rot}} - W_{\text{rot}}\
 
 Composing, $\Delta b = -(\hat{W}H^\top - WH^\top)(\mu H) = -(\hat{W}-W)H^\top H \mu = -(\hat{W}-W)\mu$,
 i.e. the unrotated correction — the rotation cancels exactly **when both sides use the same matrix
-and group size**. The code enforces the agreement by rebuilding $H$ from the layer's own recorded
+and group size**. Measured: with a random $32 \times 256$ weight, its real `pack_channelwise`
+reconstruction and a random $\mu$, the rotated-basis delta and the unrotated contraction
+$-(\hat{W}-W)\mu$ differ by **5.2e-18** (against a delta magnitude of 4.1e-03), and the converter's
+`compute_int8_bias_delta` reproduces the same vector to **1.9e-08**, which is its `float32` path
+against a `float64` reference. The code enforces the agreement by rebuilding $H$ from the layer's own recorded
 group size (`layer_convrot_gs[module_key]`) and rotating `act_mean` with `rotate_weight` before the
 delta. A layer that was not rotated gets no rotation of $\mu$, because it has no entry in
 `layer_convrot_gs`.
@@ -305,22 +333,36 @@ $$\mathrm{MSE}(\text{amax}) = \sum_i H_i \left( q(x_i; \text{amax}) - x_i \right
    three times by narrowing the bracket to $\pm\frac{1}{4}$ of its width around the best point
    (clamped to $[0.1, 1.2]\max|W|$), and reports the MSE at the best `amax`.
 
-The score is taken with `scaled=False`, i.e. **a single per-tensor scale**, not the two-level scheme
-— a deliberately simple grid, because the axis is used as a *ranking signal*, not as a prediction of
-the INT8 error. Its value is that it is independent of the sampler: it separates layers whose weight
-distribution is intrinsically hard to grid from layers that are easy, without spending a single
-forward pass. The complement is that it cannot see how the error propagates (§3.3).
+Two details of that grid matter when reading the score:
+
+- **The grid is E4M3, not INT8.** `quantize_dequantize` rounds to the nearest representable
+  `float8_e4m3fn` value — measured `max_representable = 448.0` over a 253-value signed grid. This is a
+  proxy for "how badly does this weight distribution resist a coarse grid", not an estimate of the
+  INT8 error, and the two are not the same number.
+- **`scaled=False` is a clip, not a rescale.** In that mode the value is clamped to $\pm\text{amax}$
+  and then rounded to the **absolute** E4M3 grid, so the grid spacing is fixed by E4M3 itself and the
+  only free parameter is the clipping threshold. `scaled=True` instead rescales by $448/\text{amax}$
+  before rounding, which moves the grid spacing with `amax`. The converter takes the first mode.
+
+The axis is independent of the sampler: it separates layers whose weight distribution is intrinsically
+hard to grid from layers that are easy, without spending a single forward pass. The complement is that
+it cannot see how the error propagates (§3.3).
 
 ### 2.11 The composite ranking
 
-Let $\mathcal{P}$ be the pool of INT8-converted layers that produced a histogram score (measured:
-**153**), and $\mathcal{D} \subseteq \mathcal{P}$ the subset that also produced a dynamic-axis value
-(measured: the layers with $\mathbb{E}[x^2]$ available). Both axes are replaced by **pool midranks**
+Let $\mathcal{P}$ be the pool of INT8-converted layers that produced a histogram score. Because the
+static axis is computed for **every** converted layer (§8.1), the pool is the whole candidate set at
+ranking time — **185** on the reference checkpoint — and the **M** reverted layers leave it only
+afterwards, which is why the finished pack carries 153. $\mathcal{D} \subseteq \mathcal{P}$ is the
+subset that also produced a dynamic-axis value. Both axes are replaced by **pool midranks**
 
 $$r(x) = \frac{\tfrac{1}{2}\big(\#\{x' < x\} + 1 + \#\{x' \le x\}\big)}{|\mathcal{P}|} \in (0, 1]$$
 
 with ties sharing the average midrank, so a layer's position — not its magnitude — is what enters the
-composite. Layers in $\mathcal{P} \setminus \mathcal{D}$ receive the neutral value $r_{\text{dm}} = 0.5$.
+composite. The midrank formula in the code matches
+$r(x) = \frac{1}{2}\big(\#\{x' < x\} + 1 + \#\{x' \le x\}\big)/|\mathcal{P}|$ exactly (measured on a
+7-value pool with a three-way tie: code and formula agree to `0.0`). Layers in
+$\mathcal{P} \setminus \mathcal{D}$ receive the neutral value $r_{\text{dm}} = 0.5$.
 
 Axis weights are derived from the **matched subset only**, so neutral entries cannot dilute the
 spread that sets them:
@@ -335,9 +377,12 @@ with a fallback to $w = (0.5, 0.5)$ when both dispersions are numerically zero, 
 $(0, 1)$ when no layer has a dynamic value at all. The ranking is $C$ descending; the run reverts the
 first **M** layers.
 
-The form is chosen so that neither axis can veto the other: a layer must rank high on **both** to
-reach the top, a layer that is extreme on one axis alone is pulled toward the middle of the
-geometric mean, and the exponent pair adapts to whichever axis actually spreads on this checkpoint.
+The form makes the composite a **weighted geometric mean**, which is a soft *minimum* in log space
+rather than an average: a layer that is low on either axis is pulled down hard, and only a layer that
+is high on **both** reaches the top. Measured with the derived exponents
+$(w_{\text{dm}}, w_{\text{hist}}) = (0.45, 0.55)$ on a 10-layer pool: $C(0.9, 0.1) = 0.2688$,
+$C(0.1, 0.9) = 0.3348$ and $C(0.5, 0.5) = 0.5000$. A single extreme axis therefore does **not** lift a
+layer — it caps it, and the asymmetry between the two rows above is the exponent pair showing through.
 
 ### 2.12 The trajectory gate arithmetic
 
@@ -394,6 +439,20 @@ information is created, the error is moved to where the layer's own sensitivity 
 The identity of §2.3 is what makes the move free at runtime: the activation is rotated with the same
 matrix, so the product is unchanged before quantization, and the only new work is one
 $g \times g$ multiply per activation group.
+
+The redistribution is measurable on single rows. With $g = 256$ and three one-row weight vectors,
+`rotate_weight` gives:
+
+| Row | `amax` before | `amax` after | Ratio |
+|---|---|---|---|
+| one spike of 1.0, rest 0 | 1.000000 | **0.062500** | 0.0625 |
+| 16 spikes of 0.25, rest 0 | 0.250000 | **0.062500** | 0.2500 |
+| flat 1/16 everywhere | 0.062500 | **0.062500** | 1.0000 |
+
+All three rows come out at the **same** maximum, $1/\sqrt{256}$ — a spike is spread into 256 equal
+entries, a flat row is unchanged, and the quantizer's per-row `amax` no longer depends on how
+heavy-tailed the row was. Since the step size is `amax / 127`, equalizing the maximum is exactly what
+the grid gains; the Frobenius norm is untouched (§2.3), so nothing is created, only redistributed.
 
 ### 3.2 Why channelwise on ConvRot layers
 
@@ -459,7 +518,7 @@ Measured on `Moody-Moss-Mix-V7.1_hswq_r128_1off_s32_convrot_int8.safetensors`
 
 | Quantity | Measured |
 |---|---|
-| 2-D `.weight` tensors | **362** |
+| `.weight` keys | **362** (185 two-dimensional + 177 one-dimensional) |
 | 4-D `.weight` tensors | **0** |
 | Candidates (`ndim ∈ {2,4}` and float16/bfloat16 at conversion time) | **185** |
 | INT8-converted layers in the pack | **153** |
@@ -518,12 +577,12 @@ file with the first key but not `layers.0.proj.ffn_up_gate.weight` aborts with a
 
 ### 4.4 No Conv2d on this family
 
-The reference checkpoints hold **0** four-dimensional weights. The rotation branch for `Conv2d`
-exists (`rotate_weight_conv2d`) and is exercised by unit-level tests, but on the artifacts measured
-here it never fires: `ConvRot Conv2d: 0` in the run log. A MOSS-Image checkpoint with a convolutional
-patch embedder would take the 4-D path unchanged; the 4-D branch permutes to `(O, kH, kW, I)`,
-flattens the kernel axes, applies the same group-wise rotation along $I$, and permutes back — the
-same matrix, the same divisor rule, a different index order.
+The reference checkpoints hold **0** four-dimensional weights, measured on the artifact itself. The
+rotation branch for `Conv2d` exists (`rotate_weight_conv2d`) but never fires here, and no run recorded
+in this repository exercises it; a MOSS-Image checkpoint with a convolutional patch embedder would
+take the 4-D path, which permutes to `(O, kH, kW, I)`, flattens the kernel axes, applies the same
+group-wise rotation along $I$, and permutes back — the same matrix, the same divisor rule, a
+different index order.
 
 ### 4.5 Where the protection landed (measured)
 
@@ -541,9 +600,11 @@ Two facts follow and neither is a design choice:
   none; the remaining entry (`text_embedder.blocks.1.ffn_down`) sits outside the transformer stack.
   The composite ranking therefore found the late-block feed-forward and output projections to be the
   most error-sensitive on this checkpoint.
-- **The two wide modules are the ones protected.** `ffn_down` ($K = 8192$) and `proj.o`
-  ($K = 3072$) account for all 31 block-level entries; `qkv` and `ffn_up_gate` are protected zero
-  times. A protection budget spent on `ffn_down`/`o` is a budget spent on the widest reductions.
+- **The protected modules are the wide reduction and the output projection.** `ffn_down`
+  ($K = 8192$, the widest reduction in the block) takes 16 entries and `proj.o` ($K = 3072$, the
+  block's output projection) takes 15; `qkv` and `ffn_up_gate` are protected zero times. The two
+  protected families are exactly the two that write into the residual stream after the widest
+  contraction.
 
 A different checkpoint will produce a different set; the table is evidence that the ranking acts,
 not a recipe.
@@ -562,7 +623,8 @@ The run is a single pass with four phases, and the order is load-bearing:
    exist.
 2. **Calibration (optional phase).** CLIP contexts are encoded and cached on CPU, the DiT is loaded
    with hooks, the trajectory sweep runs, the moments are collected, and the DiT is freed before the
-   conversion pass. Measured coverage on the reference checkpoint: 185 layers.
+   conversion pass. `md/How to quantize MOSS-Image.md` records a DualMonitor coverage of **185**
+   layers on its reference checkpoint.
 3. **Conversion pass.** One loop over every tensor: non-diffusion → copy; fp32 candidate → copy;
    non-candidate → copy; candidate → rotate (if a group exists), quantize, write `weight`,
    `weight_scale`, `comfy_quant`, record the stamp and the two axis values.
@@ -686,12 +748,12 @@ same shape, so the guard is about architecture changes inside one model, not abo
 
 ### 6.4 Coverage and what "185 layers" means
 
-The run prints `Captured act means for N layers` at the end of calibration. Measured on the
-reference checkpoint: **185** — every candidate produced a moment. That equality is not automatic:
-a layer that never runs (an unused branch, a module the forward skips) produces no moment, and the
-ranking then handles it as a **neutral** entry (rank 0.5) rather than dropping it from the pool
-(§2.11). On this architecture every candidate is on the executed path, so the neutral population is
-empty and both axes cover the full pool.
+The run prints `Captured act means for N layers` at the end of calibration;
+`md/How to quantize MOSS-Image.md` records **185** on its reference checkpoint, i.e. every candidate
+produced a moment. That equality is not automatic: a layer that never runs (an unused branch, a module
+the forward skips) produces no moment, and the ranking then handles it as a **neutral** entry (rank
+0.5) rather than dropping it from the pool (§2.11). When the neutral population is empty, both axes
+cover the full pool.
 
 ---
 
@@ -758,9 +820,10 @@ On the reference checkpoint the DiT carries **16** bias tensors, all `bfloat16`:
 
 The 32 transformer blocks' `qkv`, `o`, `ffn_up_gate` and `ffn_down` carry **no bias**, so a Card 1
 run on this architecture corrects at most the 16 layers listed above, and the run reports
-`no_bias` for every other candidate. The measured counters on the reference run were
-`applied = 16`, `no_bias = 169`, `no_act = 0`, `bad_shape = 0` — i.e. every layer with a bias got a
-delta and every layer without one was skipped for exactly that reason.
+`no_bias` for every other candidate. `md/How to quantize MOSS-Image.md` records the counters of its
+reference run as `applied = 16`, `no_bias = 169`, `no_act = 0`, `bad_shape = 0` — and
+$16 + 169 = 185$, so every layer with a bias got a delta and every layer without one was skipped for
+exactly that reason.
 
 This is the structural difference from a family whose quantized blocks are bias-free: there Card 1
 has no target at all, here it has sixteen.
@@ -781,7 +844,8 @@ with $\sqrt{\mathbb{E}[x^2]}$ broadcast along the input-channel axis (`unsqueeze
 $\mathcal{D}$; it still enters the pool through the histogram axis.
 
 The **static axis** value is the weighted-histogram MSE of §2.10, computed for **every** converted
-layer — including the ones with no activation moment — so the pool is the full INT8 set.
+layer — including the ones with no activation moment — so the pool is the full candidate set at
+ranking time (185 on the reference checkpoint), and the reversion pass shrinks it to 153 afterwards.
 
 ### 8.2 Rank transform
 
@@ -813,10 +877,11 @@ readable from the log rather than inferred.
 
 $$C(l) = r_{\text{dm}}(l)^{w_{\text{dm}}} \cdot r_{\text{hist}}(l)^{w_{\text{hist}}}$$
 
-The geometric form makes $C$ a "soft minimum" of the two ranks: a layer at the 95th percentile on one
-axis and the 5th on the other lands near the middle, while a layer at the 90th percentile on both
-lands near the top. That is the intended semantics of "protect the layers that are wrong **and**
-matter".
+The geometric form makes $C$ a weighted geometric mean, i.e. a soft *minimum* in log space: measured
+with the derived exponents $(0.45, 0.55)$, a layer at rank 0.9 on one axis and 0.1 on the other scores
+**0.2688**, while a layer at 0.5 on both scores **0.5000**. A high rank on one axis alone therefore
+cannot lift a layer; it takes both. That is the intended semantics of "protect the layers that are
+wrong **and** matter".
 
 ### 8.5 Neutral entries and what they cannot do
 
@@ -948,9 +1013,13 @@ The worst seed of each arm is also different: the HSWQ pack's minimum is **0.956
 2. **Mean and tail separation.** The HSWQ pack is ahead on mean cosine (+0.00467), on mean MSE
    (−32.7 %), and on the worst seed (+0.0361) simultaneously. That combination is what a protection
    budget is supposed to buy.
-3. **Speed.** The INT8 pack runs 46.9 % faster per seed than the source at identical settings; the
-   plain pack runs 55.7 % faster. The protected layers are `bfloat16` in the HSWQ pack, so it is
-   slower than the plain pack and faster than the source — the expected ordering, measured.
+3. **Speed.** The score log's average wall time per seed is 15.90 s (FP16) against 8.44 s for the
+   HSWQ pack (+46.9 %) and 15.86 s against 7.03 s for the plain pack (+55.7 %). The two FP16
+   baselines differ by 0.04 s, which bounds the run-to-run variation of the measurement; the log does
+   not record the settings, so "identical settings" is the script-default assumption of §9.1 rather
+   than a recorded fact. The HSWQ pack is slower than the plain pack and faster than the source —
+   consistent with 32 layers running in `bfloat16` instead of INT8, but the log alone does not
+   isolate that cause.
 4. **What it is not.** These are trajectory numbers on one checkpoint. They are not an image-quality
    claim (§9.5) and they are not transferable: the ranking, `M` and the gate result are all
    checkpoint-specific.
@@ -959,12 +1028,17 @@ The worst seed of each arm is also different: the HSWQ pack's minimum is **0.956
 
 `score_moss_int8.txt` records the run tag, the 25 per-seed rows, the summary line, the gate line and
 the average wall time per seed. It does **not** record the step count, the resolution, the CFG, the
-sampler or the scheduler. Those values are the script defaults of §9.1, but a default is not a
-record: the only run in this repository whose full protocol survives in a JSON is the earlier
-V4.1 run (`benchmark result/moss_int8_traj_25.json`), which used `steps = 12`, `1024 × 1024`,
-`cfg = 1.0`, `euler` / `simple`, the **canonical** 25-seed list starting `42,137,849,…`, and
-measured `mean 0.97779 / min 0.92547 / 16 of 25 same-image / 0 bifurcated` on a different pack
-(`…V4.1_00001__clean_convrot_int8`).
+sampler or the scheduler, and it does not print the `PROTOCOL` block the script emits at startup —
+which means this file is a **captured excerpt**, not a full console log. Those values are the script
+defaults of §9.1, but a default is not a record. Three older runs in this repository do carry a
+protocol, all on a different checkpoint and pack
+(`…V4.1_00001__clean` / `…_convrot_int8`):
+
+| File | Seeds | Steps | Resolution | Result |
+|---|---|---|---|---|
+| `benchmark result/moss_int8_traj_25.json` | 25, canonical (`42,137,849,…`) | 12 | 1024 × 1024 | mean 0.97779, min 0.92547, 16/25 same-image, 0 bifurcated |
+| `benchmark result/moss_full.log` | 25, canonical | 12 | 1024 × 1024 | the console log of the same protocol, with the `PROTOCOL` block printed |
+| `benchmark result/moss_int8_traj_smoke.json` | 2 (`42,137`) | 4 | 512 × 512 | mean 0.99897, min 0.99846, 2/2 same-image, 0 bifurcated |
 
 Two consequences, stated plainly:
 
@@ -1028,13 +1102,17 @@ file, is what the protection adds relative to packing the same 32 layers as INT8
    run in §10.
 2. Build the pack with that M and run the gate on the **same** seed list, step count and resolution
    that the comparison table uses.
-3. Accept the pack only if the gate passes **and** the measured mean/tail is at least as good as the
-   plain pack's on the same checkpoint. The HSWQ pack is not allowed to be worse than the pack it
-   improves on; a protection set that loses to no protection is a measurement failure, not a result.
+3. Accept the pack only if the gate passes. Whether the HSWQ pack must also beat the plain pack on the
+   same checkpoint is an **operator rule, not something the converter or the gate enforces** — the
+   gate checks only mean ≥ 0.95 with zero bifurcated seeds. A protection set that passes the gate
+   while losing to the plain pack is a result worth recording, not a run to hide; what the §10
+   table shows is that on this checkpoint it wins on mean, on MSE and on the worst seed at once.
 4. Move M and repeat. Raising M trades size for tail behaviour; the curve is not monotone in any
    single number, so the decision is made on (mean, minimum, bifurcated count, bytes) together.
 5. Record the adopted M, the mean, the minimum, the bifurcation count, the pack bytes **and** the seed
    list with the result. A number without its seed list is not a gate result.
+6. `md/How to quantize MOSS-Image.md` states that **no sweep of M is recorded for this family yet**;
+   the §10 run is a single point (`M = 32`), not an optimum, and no claim of optimality is made here.
 
 Two constraints apply to the sweep itself:
 
@@ -1092,7 +1170,7 @@ $$\cos_i = \frac{\langle x_i^{\text{src}}, x_i^{\text{pack}}\rangle}{\lVert x_i^
 | `convrot_group_size_for_features(n, preferred)` | the power-of-4 divisor rule (§2.4) |
 | `rotate_weight(w, H, gs)` / `rotate_weight_conv2d(w, H, gs)` | offline rotation of a 2-D / 4-D weight |
 | `pack_tensorwise(w)` / `pack_channelwise(w)` | the two INT8 quantizers (§2.5) |
-| `run_card1_calib(...)` | CLIP encode → DiT hooks → trajectory sweep → moments |
+| `run_card1_calib(...)` | CLIP encode → DiT hooks → trajectory sweep → moments (per-sample seeds `42 + i`, weight $1 - t$) |
 | `DualMonitor.update(...)` | the per-channel moments and their EMA (§6.3) |
 | `compute_int8_bias_delta(w_fp, w_dq, mu)` | Card 1 delta, 2-D and 4-D forms |
 | `_pool_midranks` / `_true_median` / `_iqr` / `_derive_dm_hist_weights` / `_composite_dm_hist` | the ranking machinery (§2.11, §8) |
@@ -1119,7 +1197,8 @@ $$\cos_i = \frac{\langle x_i^{\text{src}}, x_i^{\text{pack}}\rangle}{\lVert x_i^
    split — and the per-layer `[keep_sensitive]` lines. The protection set is the top M of that list.
 5. Confirm the pack's identity: `converted == stamped == scaled`, and
    `converted + protected == candidates`. On the reference artifact that is 153 = 153 = 153 and
-   153 + 32 = 185.
+   153 + 32 = 185. The **ranking** pool printed by the run is the candidate count (185), not the
+   converted count — the reversion happens after the ranking.
 6. Run the gate:
    `python benchmark/moss_int8_traj_compare.py --fp16 <src> --int8 <pack> --clip_path <clip> --comfy_path <comfy>`
    with **explicit** `--seeds`, `--steps`, `--width`, `--height`, `--cfg`, `--sampler` and
