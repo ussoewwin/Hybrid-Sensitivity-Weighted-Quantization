@@ -141,7 +141,7 @@ not a measured optimum for this family, and gate the pack with the 25-seed traje
 before publishing it. The ranking is printed per layer (`[keep_sensitive] Reverting top …`), so the
 sweep is read directly from a run's own log.
 
-### What MOSS-Image differs from the other families in
+### What this family's converter does
 
 - **No structure blacklist.** Every ConvRot-eligible DiT Linear is packed and non-diffusion tensors
   keep their dtype. There is no `first.` / `last.` / `mod.` / `norm` / `projector` exclusion list on
@@ -149,11 +149,10 @@ sweep is read directly from a run's own log.
 - **Card 1 does apply.** The reference checkpoint carries 16 bias tensors, and the 2-D Linear blocks
   that get quantized carry bias (`text_embedder.blocks.{0,1}.{qkv,proj,ffn_gate,ffn_up,ffn_down}`,
   `text_embedder.proj`, `time_embedding.0`, `time_embedding.2`, `video_embedder`). The delta
-  `bias += -(W_q - W) @ mu_x` therefore has a target, unlike Krea2 where every quantized block is
-  bias-free.
+  `bias += -(W_q - W) @ mu_x` therefore has a target.
 - **No Conv2d.** The checkpoints measured so far hold 185 2-D matmul weights and 0 4-D weights, so
   the ConvRot Conv2d branch never fires; the pack is Linear-only INT8.
-- **CLIP type is `MOSS_IMAGE`** (Qwen3.5-9B), not `KREA2`.
+- **CLIP type is `MOSS_IMAGE`** (Qwen3.5-9B).
 
 ### Measured reference point
 

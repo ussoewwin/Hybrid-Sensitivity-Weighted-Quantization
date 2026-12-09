@@ -57,9 +57,6 @@ The following layer types now receive correct importance vectors:
 
 The **34 `adaLN_modulation` layers** in particular control generation quality; improving their quantization accuracy can improve prompt adherence and image quality.
 
-### Effect on Other Models
-*   **SDXL**: The SDXL UNet is mainly Conv2d (4D) and Transformer (3D), but any embedding or projector layers with 2D inputs benefit from this fix as well. There are no adverse effects.
-
 ## 5. Files Where the Fix Is Applied
 
 The fix is applied (or recommended) in the following scripts:

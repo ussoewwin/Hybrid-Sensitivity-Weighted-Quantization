@@ -433,13 +433,12 @@ error for 287 MB less.
 The shipped pack's 16-item verification through the real loader path: the
 relMSE **3.51e-05**, the output finite, the `int8_linear` calls 624.
 
-### 9.5 What this changes for the other models
+### 9.5 What the injection defect changed
 
-The injection defect was in 8 of the 9 impact scripts, so every model's
-protection set was selected on a broken ranking. For SAM the broken ranking
-happened to land on a good set; for the FLUX ControlNet it did not, and the
-pack had to be rebuilt (the FP16-kept set is now chosen by the aggregate
-contribution, measured through the real pack path).
+The injection defect was in 8 of the 9 impact scripts, so every protection set
+was selected on a broken ranking. For SAM the broken ranking happened to land
+on a good set: §9.3 and §9.4 re-measure that set through the real pack path
+and establish that it is the right one, so the shipped pack stands.
 
 The per-layer drift remains useful as a **screen** - it says which layers are
 catastrophic (the five Conv2d layers above) - but the **selection** has to be

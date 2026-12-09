@@ -10,9 +10,9 @@
 **SHA256 (source).** `B258A5CD2C0C7D35F4D3E59909D7648498686AFAE4D0C74917E9C47D7704FBF5`
 **SHA256 (pack).** `0262C9AFFD20D105421D83F95E959CA89ED8ACDE7DF104D7B94B13B840F5440A`
 
-Unlike the ControlNet packs, this model has **two routes that behave differently**:
-it executes on the A1111 route and has no consumer on the ComfyUI route. Both are
-measured, in sections 5 and 6.
+This model has **two routes that behave differently**: it executes on the A1111
+route and has no consumer on the ComfyUI route. Both are measured, in sections 5
+and 6.
 
 ---
 

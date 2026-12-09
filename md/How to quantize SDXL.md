@@ -391,7 +391,7 @@ Widgets used only by the SD1.5 branch (`fp16_budget_mb`, `convrot`) are ignored 
 
 The shared native node (`comfyui_nodes/native_convrot_int8_convert.py`, the same
 algorithm as `sdxl/native_convert_int8_sdxl.py` — the node packs in memory and does
-not import that script) supports SDXL alongside the other families. The SDXL branch
+not import that script) supports SDXL. The SDXL branch
 also quantizes the checkpoint's CLIP-L / CLIP-G weights to ConvRot INT8 under the
 rule-based FP16 protection set.
 

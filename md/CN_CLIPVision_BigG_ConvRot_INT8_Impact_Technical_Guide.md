@@ -429,15 +429,11 @@ passes through. Its measured floor is a relative strength of 0.1 (1-cos 7.613862
 Three corrections to earlier versions of this guide, each a defect of this assistant's writing, not
 of the measurement.
 
-1. **The first version carried seven sections where the sibling guide carries eleven.** The loader
+1. **The first version carried seven sections.** The loader
    requirement was filed under "Loading the pack" at position 5, the acceptance had no section of its
-   own, and the error sources, the ledger and this retraction were absent. The structure above is the
-   structure of
-   [`CN_IPAdapter_FaceID_SD15_ConvRot_INT8_Impact_Technical_Guide.md`](CN_IPAdapter_FaceID_SD15_ConvRot_INT8_Impact_Technical_Guide.md),
-   which is the form every impact guide in this repository takes.
-2. **The verdict this guide points to opened with a sentence no other verdict uses.** Its first line
-   read "the arithmetic is faithful" where the fifty sibling verdicts read "no backdoor detected".
-   Corrected to the sibling wording.
+   own, and the error sources, the ledger and this retraction were absent. The structure above is the form an impact guide takes.
+2. **The verdict this guide points to opened with a sentence the verdict form does not use.** Its first line
+   read "the arithmetic is faithful"; corrected to "no backdoor detected".
 3. **A word this repository does not use was introduced for the positive control** ("armed"), in this
    guide, in the verdict and in a record's file name. Removed; the wording is `positive control`,
    `detection floor`, `ladder`.

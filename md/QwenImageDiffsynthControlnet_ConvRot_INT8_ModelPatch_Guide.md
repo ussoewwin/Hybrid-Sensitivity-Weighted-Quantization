@@ -106,8 +106,7 @@ comfy-kitchen `int8_linear` kernel with online ConvRot rotation.
 | the layer families | `img_in` + `controlnet_blocks.{0..59}` (`input_proj` / `output_proj`; `x_rms` / `y_rms` are 1D norms) |
 | the group size | 256 (all 121) |
 
-Unlike the Z-Image Fun ControlNet patch, **no key conversion happens on load**
-(only the Z-Image branch runs `z_image_convert`), so the pack carries the plain
+**No key conversion happens on load**, so the pack carries the plain
 checkpoint names.
 
 ---

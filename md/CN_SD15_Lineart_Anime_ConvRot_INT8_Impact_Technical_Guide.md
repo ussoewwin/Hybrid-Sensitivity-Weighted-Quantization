@@ -25,8 +25,8 @@
 | context / hint | context 768 (the CLIP-L width), hint 3 channels, no label embedding (`num_classes` is None) |
 
 The `s2` in the file name is the publisher's own suffix (the second release of the
-SD1.5 line-art set); the graph is the same cldm ControlNet shape as the other SD1.5
-ControlNets, and the runtime class built from it is `ControlNet`.
+SD1.5 line-art set); the graph is the cldm ControlNet shape, and the runtime class
+built from it is `ControlNet`.
 
 The source is the publisher's own release: the Hub LFS object id of
 `control_v11p_sd15s2_lineart_anime.pth` in `lllyasviel/ControlNet-v1-1` is

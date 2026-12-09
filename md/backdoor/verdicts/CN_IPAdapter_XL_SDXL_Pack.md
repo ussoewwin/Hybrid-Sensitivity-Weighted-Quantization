@@ -64,7 +64,7 @@ Inner dimensions are 1280 (`proj`) and 2048 (`to_k_ip` / `to_v_ip`), all multipl
 | **8** | INT8 kernel calls behind the 5a cosine | `records/cn_ipadapter_xl_int8_route_5a.json` -> `int8_kernel_calls` | the number cannot come from a float fallback |
 | **512** | INT8 kernel calls over the 256-item gate | `records/cn_ipadapter_xl_int8_route_gate.json` -> `int8_kernel_calls` | every scored item went through the kernel |
 
-The ComfyUI IP-Adapter loader (`comfy_extras/nodes_ipadapter.py :: ipadapter_model_loader`) uses `load_torch_file(..., safe_load=True)` and never consults `comfy_quant`. Unlike the FaceID adapter it does **not** raise: `ImageProjModel` and the bias-free Linears accept the shapes, so the int8 codes would be read as magnitudes near ±127. That is a silent failure, and it is why the acceptance numbers are taken on A1111.
+The ComfyUI IP-Adapter loader (`comfy_extras/nodes_ipadapter.py :: ipadapter_model_loader`) uses `load_torch_file(..., safe_load=True)` and never consults `comfy_quant`. It does **not** raise: `ImageProjModel` and the bias-free Linears accept the shapes, so the int8 codes would be read as magnitudes near ±127. That is a silent failure, and it is why the acceptance numbers are taken on A1111.
 
 ## 6. Acceptance
 

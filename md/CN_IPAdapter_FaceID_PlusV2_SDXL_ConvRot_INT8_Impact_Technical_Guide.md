@@ -430,8 +430,7 @@ python audit/ipadapter_faceid_plusv2_sdxl_comfyui_gate.py \
 ### Retraction
 
 The version of this guide dated 2026-11-16 is withdrawn. Its section order was written from the
-conversion, not read from the sibling guide of the same kind: the tables carried their own column
-names instead of this track's `item / measured`, the acceptance was one long three-column table
-instead of a block per route, and the ledger's columns did not match the ledger of the pack beside it.
-Every number here is the same measurement as before; the form is the form of
-`CN_IPAdapter_FaceID_SD15_ConvRot_INT8_Impact_Technical_Guide.md`.
+conversion: the tables carried their own column names instead of this track's `item / measured`,
+the acceptance was one long three-column table instead of a block per route, and the ledger's
+columns did not match the ledger of the pack beside it. Every number here is the same measurement
+as before; the form is the form this track uses.

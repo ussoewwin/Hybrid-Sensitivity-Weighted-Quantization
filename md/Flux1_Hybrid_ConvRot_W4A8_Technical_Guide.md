@@ -90,7 +90,7 @@ $$h_4 = \begin{pmatrix} 1 & 1 & 1 & -1 \\ 1 & 1 & -1 & 1 \\ 1 & -1 & 1 & 1 \\ -1
 | `benchmark/flux1 convrot w4a8/comfy_quant_w4a8.py` | `_build_hadamard` | online activation rotation and the LoRA bake basis at load |
 | `comfy_kitchen.backends.eager.quantization` | `_build_hadamard` | the rotation inside `quantize_w4a8_int8_weight` / `dequantize_w4a8_int8_weight` |
 
-Every site rejects orders that are not powers of 4 (`size < 4`, `(size & (size - 1)) != 0`, `math.log(size, 4) % 1 != 0`) and builds in float32 before any cast. Measured in float64 on this machine for $n = 256$: the kitchen matrix equals $h_4^{\otimes 4}/16$ to $10^{-9}$, it is symmetric ($H = H^\top$) and orthonormal ($H H^\top = I$). The last property is what every identity below rests on; symmetry is what lets the same matrix serve as its own inverse. Unlike the Z-Image NVFP4 pipeline, this pipeline has **no** site that uses a different Hadamard family, so the rotation domain is the same everywhere (§2.9).
+Every site rejects orders that are not powers of 4 (`size < 4`, `(size & (size - 1)) != 0`, `math.log(size, 4) % 1 != 0`) and builds in float32 before any cast. Measured in float64 on this machine for $n = 256$: the kitchen matrix equals $h_4^{\otimes 4}/16$ to $10^{-9}$, it is symmetric ($H = H^\top$) and orthonormal ($H H^\top = I$). The last property is what every identity below rests on; symmetry is what lets the same matrix serve as its own inverse. Every site in this pipeline uses the same Hadamard family, so the rotation domain is the same everywhere (§2.9).
 
 ### 2.3 The rotation, and the runtime contract
 
@@ -161,7 +161,7 @@ with $E[x]$ the per-input-channel mean the DualMonitor accumulates, weighted per
 
 ### 2.9 The rotation domain is the same on every side
 
-The calibration of this pipeline is the DualMonitor activation mean, which is measured on the **unrotated** input of each module (`hook_fn` sees `input[0]` before any rotation). The bias fold contracts it with weights in the **physical** basis, so no rotation enters the correction. Unlike the Z-Image NVFP4 pipeline, there is no activation `amax` to take in a rotated domain, no `input_scale` to write, and therefore no site where two Hadamard constructions could disagree: every matrix in this pipeline is the `h4` Kronecker power of §2.2.
+The calibration of this pipeline is the DualMonitor activation mean, which is measured on the **unrotated** input of each module (`hook_fn` sees `input[0]` before any rotation). The bias fold contracts it with weights in the **physical** basis, so no rotation enters the correction. There is no activation `amax` to take in a rotated domain and no `input_scale` to write, so no site where two Hadamard constructions could disagree: every matrix in this pipeline is the `h4` Kronecker power of §2.2.
 
 ### 2.10 What the impact metric measures and what it does not
 
@@ -183,7 +183,7 @@ The comparator compares two runs seed by seed on the per-step latents:
 
 $$\cos_i = \frac{\langle x_i^{\text{fp16}}, x_i^{\text{quant}}\rangle}{\lVert x_i^{\text{fp16}}\rVert\,\lVert x_i^{\text{quant}}\rVert}, \qquad \Delta_{\max} = \max_{i \ge 1}\big(\cos_{i-1} - \cos_i\big)$$
 
-with `BIFURC_DROP = 0.05` and `SAME_IMG_COS = 0.98`. The verdict order is fixed in the code: `bifurcated @step N` when $\Delta_{\max} > 0.05$, otherwise `same-image` when the final cosine is $\ge 0.98$, otherwise `drifted (different image)`. `_mse` is a mean over elements. The summary prints `min`, `mean`, `max` of the final cosine, the same-image and bifurcated counts, and the average wall time per seed; it prints **no median, no standard deviation and no confidence interval** in this comparator (unlike the Z-Image one), and **no PASS/FAIL line**. The acceptance rule (mean $\ge 0.95$ and zero bifurcated seeds) is applied by the operator, and §10 records which configuration the published table was produced with.
+with `BIFURC_DROP = 0.05` and `SAME_IMG_COS = 0.98`. The verdict order is fixed in the code: `bifurcated @step N` when $\Delta_{\max} > 0.05$, otherwise `same-image` when the final cosine is $\ge 0.98$, otherwise `drifted (different image)`. `_mse` is a mean over elements. The summary prints `min`, `mean`, `max` of the final cosine, the same-image and bifurcated counts, and the average wall time per seed; it prints **no median, no standard deviation and no confidence interval**, and **no PASS/FAIL line**. The acceptance rule (mean $\ge 0.95$ and zero bifurcated seeds) is applied by the operator, and §10 records which configuration the published table was produced with.
 
 ---
 

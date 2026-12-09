@@ -24,9 +24,9 @@ Fun ControlNet. ComfyUI dispatches it on the key
 | the class | `comfy.ldm.qwen_image.controlnet.QwenImageControlNetModel` (a `QwenImageTransformer2DModel` subclass, `final_layer=False`) |
 | the mask branch | `controlnet_x_embedder.weight` is `[3072, 68]` → `extra_condition_channels = 4`, `concat_mask = True` (the inpaint path) |
 
-**No base model is needed.** Unlike the Fun ControlNet, this class carries its
-own 60-block transformer, so its forward runs self-contained - the measurement
-and the acceptance have no external tensor dependency at all.
+**No base model is needed.** This class carries its own 60-block transformer, so
+its forward runs self-contained - the measurement and the acceptance have no
+external tensor dependency at all.
 
 The source is already in the runtime layout, so no name remap happens.
 

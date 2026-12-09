@@ -21,31 +21,28 @@ black image.
 
 | # | Symptom | Root cause | Fix commit |
 |---|---|---|---|
-| 1 | INT8 CLIP weights load as fp16 (absmax 127), conditioning collapses | SDXL TE load path never sets `model_options["quantization_metadata"]`; CLIP-L/CLIP-G classes have no self-detect (unlike the Llama-family `llama_detect` used by Krea2 / Z Image) | `85c8109` |
+| 1 | INT8 CLIP weights load as fp16 (absmax 127), conditioning collapses | SDXL TE load path never sets `model_options["quantization_metadata"]`; CLIP-L/CLIP-G classes have no self-detect | `85c8109` |
 | 2 | `'NoneType' object has no attribute 'device'` on prompt encode | CLIP-L stores no `text_projection` in the checkpoint; under `mixed_precision_ops` its quantized Linear weight stays `None` | `531313a` |
 | 3 | Black image (conditioning absmax ~1.7e6, cos -0.018) | `transformers_convert` rewrites CLIP-G `.weight` to the HF layout but leaves `.comfy_quant`/`.weight_scale` at the OpenAI-CLIP path, so the quant metadata never matches the module | `79a5259` |
 
 ---
 
-## 2. Why SDXL (and SD1.5) need a loader fix but Krea2 / Z Image do not
+## 2. Why the SDXL text encoder needs a loader fix
 
 ComfyUI builds a text encoder with `comfy.ops.manual_cast` unless
 `model_options["quantization_metadata"]` is set (`SDClipModel.__init__`,
 `comfy/sd1_clip.py`). The metadata decides whether the Linear/Embedding classes
 are the quant-aware `mixed_precision_ops` variants.
 
-* **Krea2 / Z Image** use Llama text encoders. Their TE constructor path calls
-  `hunyuan_video.llama_detect()`, which internally runs
-  `comfy.utils.detect_layer_quantization()` and returns
-  `llama_quantization_metadata`; the `sd.py` branch passes `**llama_detect(...)`
-  straight into the TE. Quant detection is **built into the load path**.
-* **SD1.5 (CLIP-L) / SDXL (CLIP-L + CLIP-G)** use dedicated `SDClipModel` /
-  `SDXLClipModel` classes. The `sd.py` CLIPType branches for these **never call
+* The SDXL text encoders use the dedicated `SDClipModel` / `SDXLClipModel`
+  classes. The `sd.py` CLIPType branches for these **never call
   `detect_layer_quantization`** (only the MINIMAX and MING branches do). So the
   int8 weights + `.comfy_quant` / `.weight_scale` companions are never consumed
   and load as raw fp16.
+* The `SDXLClipModel` constructor itself has no self-detect: it accepts the
+  checkpoint keys as-is and never inspects a `.comfy_quant` companion.
 
-Hence SDXL (like SD1.5) needs the quantization metadata injected from our side.
+Hence the quantization metadata has to be injected from our side.
 
 ### 2.1 The injection point
 
