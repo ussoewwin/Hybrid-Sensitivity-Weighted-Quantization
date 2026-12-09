@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.5.9
+
+**The Qwen Image reverse-method hybrid ConvRot W4A8 pipeline published as a how-to with its trajectory benchmark** - `md/How to quantize Qwen Image - Hybrid ConvRot W4A8.md` carries the method from impact ranking to ComfyUI deployment, and `benchmark result/benchmark_qwen_image_w4a8.md` records the measured 25-seed comparison.
+
+- **The method:** the converter starts from the complete ConvRot INT8 pack and moves the lowest-impact layers first into W4A8; `Qwen_Image/diag_impact.py` ranks each eligible layer by its trajectory error, `Qwen_Image/gen_reverse_w4a8.py` converts the k lowest-impact layers to `asym_w4a8_int8` with the group-16 scale, the fp32 channel scale and the 16-entry codebook, the optional Card 1 bias correction is measured against the FP16 weight rather than the INT8 dequantization, and the six shape-critical boundary tensors stay ConvRot INT8 so the patch width and the text width ComfyUI reads remain intact.
+
+- **The gate:** the deterministic 25-seed latent-trajectory comparison (`benchmark/qwen_image_w4a8_traj_compare.py`) requires mean final cosine >= 0.95 with 0/25 bifurcated, and the hybrid must not fall below the INT8 base measured on the same checkpoint with the same command.
+
+- **The measured result on Qwn-Image-Edit-abliterated (r600, bias OFF):** mean final cosine 0.98122 against 0.90523 for the native all-W4A8 pack, mean latent MSE 0.0397 against 0.1904 (79% lower error), bifurcated 0/25 against 3/25, and 17/25 same-image seeds against 0/25 (`benchmark result/benchmark_qwen_image_w4a8.md`).
+
+Release notes: [v2.5.9](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization/releases/tag/v2.5.9)
+
 ## v2.5.8
 
 **MOSS-Image native ConvRot INT8 is now available through the ComfyUI node** - the `Native ConvRot INT8 Quantize` node accepts `model_type = "MOSS-Image"` and applies the same rule as `moss/native_convert_int8_moss.py`: the `shared_block_modulation.weight` + `layers.0.proj.ffn_up_gate.weight` signature is required, no structure blacklist is used, and only diffusion-scope float matmul weights are packed while the text encoder and other non-diffusion tensors stay in their original dtype.
