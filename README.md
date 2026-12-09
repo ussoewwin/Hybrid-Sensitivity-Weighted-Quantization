@@ -151,6 +151,7 @@ Two conditions of the table above are worth stating explicitly, because they lim
 - **Z Image (ConvRot INT8):** [latent MSE / SSIM](benchmark%20result/benchmark_zi_int8.md)
 - **Flux1 (Hybrid ConvRot W4A8):** [trajectory (25 seeds)](benchmark%20result/benchmark_flux1_w4a8.md)
 - **Qwen Image (Hybrid ConvRot W4A8):** [trajectory (25 seeds)](benchmark%20result/benchmark_qwen_image_w4a8.md)
+- **MOSS-Image (ConvRot INT8):** [trajectory (25 seeds)](benchmark%20result/benchmark_moss_int8.md)
 
 ---
 
