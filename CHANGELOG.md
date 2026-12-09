@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.6.0
+
+**The MOSS-Image HSWQ ConvRot INT8 quantization theory published as a technical guide** - `md/MOSS_ConvRot_INT8_HSWQ_Technical_Guide.md` derives every object the converter computes from the code itself and states, for each, the value measured on the reference artifact.
+
+- **The mathematics:** the power-of-4 Hadamard construction and the rotation identity the runtime depends on, the group-size divisor rule (its prediction matches the stamp on all 153 INT8 layers), the two INT8 quantizers and exactly where each clamps, the pack layout and its stamps, the DualMonitor moments and their timestep weighting, the Card 1 bias correction `bias += -(W_q - W) @ mu_x` including the rotated-basis cancellation under ConvRot, the weighted-histogram distortion axis, the pool-midrank composite ranking, and the gate arithmetic.
+
+- **The measured surface on the reference checkpoint:** 185 candidates, made of 153 INT8 layers and 32 protected layers, with 152 group-256 rotations and 1 group-64 rotation over 42 blocks of `qkv`, `o`, `ffn_up_gate` and `ffn_down`; the 5,657,523,266 B pack is accounted for byte by byte, and the protection of those 32 layers is 568,981,408 B of the file.
+
+- **The verified result:** mean final cosine 0.99040 against 0.98573 for the plain all-INT8 pack on the same seed list, mean normalized latent MSE 0.0192 against 0.0286 (32.7% lower), 0/25 bifurcated in both arms, and 16 of 25 seeds ahead on both cosine and MSE (`benchmark result/benchmark_moss_int8.md`).
+
+Release notes: [v2.6.0](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization/releases/tag/v2.6.0)
+
 ## v2.5.9
 
 **The Qwen Image reverse-method hybrid ConvRot W4A8 pipeline published as a how-to with its trajectory benchmark** - `md/How to quantize Qwen Image - Hybrid ConvRot W4A8.md` carries the method from impact ranking to ComfyUI deployment, and `benchmark result/benchmark_qwen_image_w4a8.md` records the measured 25-seed comparison.
