@@ -90,7 +90,7 @@ built without it is not an HSWQ pack.
    (an INT8 ConvRot pack of it works: the CLIP path reads it like any other).
 3. **ComfyUI path:** a root that contains `comfy/ldm/moss_image/model.py`.
 4. **VRAM:** the CLIP is encoded first and unloaded, then the DiT is loaded for the DualMonitor
-   sweep; 16 GB is the working minimum.
+   sweep; 16 GB or more is recommended.
 5. **`--keep_sensitive M`:** the protection count. It is what turns the conversion into HSWQ, and it
    forces the DualMonitor run, so items 1–3 are needed whenever it is given. Omitting it while
    keeping the paths does not protect anything — the run just costs the calibration time.
