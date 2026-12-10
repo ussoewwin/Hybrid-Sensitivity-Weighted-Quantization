@@ -22,6 +22,7 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 | Model | Setup | Bias | HSWQ Mean Cosine (↑) | Native Mean Cosine (↑) | Δ Cosine | HSWQ Mean MSE (↓) | Native Mean MSE (↓) | HSWQ Bifurcated (↓) | Native Bifurcated (↓) | Winner |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Moody-Moss-Mix-V7.1** | s+32 | 1off | **0.99040** | 0.98573 | **+.00467** | **0.0192** | 0.0286 | **0/25 (0%)** | **0/25 (0%)** | **HSWQ** |
+| **Dirty-MossV2** | s+30 | 1off | **0.95047** | 0.92978 | **+.02069** | **0.0996** | 0.1410 | **1/25 (4%)** | 2/25 (8%) | **HSWQ** |
 
 **Winner** = better on both mean cosine and mean MSE.
 
@@ -72,24 +73,82 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 | **204858291** | 0.99250 | **0.99634** | −.00384 | 0.0150 | **0.0073** | −0.0077 | same-image | same-image | **Native** |
 | **Mean** | **0.99040** | 0.98573 | **+.00467** | **0.0192** | 0.0286 | **+0.0093** | **0/25 Bifurcated** | **0/25 Bifurcated** | **HSWQ (16/25)** |
 
+### 2.2. Dirty-MossV2 (1off s+30)
+
+#### Metric Overview
+| Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
+| :--- | :--- | :--- | :--- |
+| **Bias correction** | 1off | — | — |
+| **Mean Final Cosine** (↑ better) | **0.95047** | 0.92978 | **+.02069** |
+| **Min Final Cosine** (↑ better) | 0.70612 | **0.72743** | **−.02131** |
+| **Max Final Cosine** (↑ better) | 0.99831 | **0.99898** | **−.00067** |
+| **Mean Final Latent MSE** (↓ better) | **0.0996** | 0.1410 | **−0.0415 (29.4% error reduction)** |
+| **Bifurcated Seeds Rate** (↓ better) | **1/25 (4%)** | 2/25 (8%) | **HSWQ 1/25 vs Native 2/25** |
+| **Trajectory Verdict** | 10/25 same-image, 14/25 drifted, 1/25 bifurcated | 7/25 same-image, 16/25 drifted, 2/25 bifurcated | **HSWQ wins 15/25 per-seed comparisons** |
+
+#### Side-by-Side per Seed (Dirty-MossV2)
+| Seed | HSWQ Cosine | Native Cosine | Δ Cosine (↑ better) | HSWQ MSE | Native MSE | Δ MSE (↓ better) | HSWQ Verdict | Native Verdict | Winner |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **42** | 0.70612 | **0.72743** | −.02131 | 0.5996 | **0.5564** | −0.0432 | bifurcated @step 23 | bifurcated @step 23 | **Native** |
+| **1337** | **0.90774** | 0.89711 | +.01063 | **0.1835** | 0.2044 | +0.0209 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **2024** | **0.98414** | 0.97995 | +.00419 | **0.0317** | 0.0400 | +0.0084 | same-image | drifted (different image) | **HSWQ** |
+| **8888** | **0.88755** | 0.73215 | +.15540 | **0.2243** | 0.5391 | +0.3148 | drifted (different image) | bifurcated @step 23 | **HSWQ** |
+| **12345** | 0.96716 | **0.98260** | −.01544 | 0.0654 | **0.0348** | −0.0306 | drifted (different image) | same-image | **Native** |
+| **45678** | **0.99209** | 0.90458 | +.08751 | **0.0158** | 0.1922 | +0.1764 | same-image | drifted (different image) | **HSWQ** |
+| **98765** | 0.93560 | **0.93775** | −.00215 | 0.1291 | **0.1247** | −0.0044 | drifted (different image) | drifted (different image) | **Native** |
+| **102030** | **0.97727** | 0.85347 | +.12380 | **0.0454** | 0.2916 | +0.2462 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **246810** | 0.98846 | **0.99177** | −.00331 | 0.0231 | **0.0164** | −0.0066 | same-image | same-image | **Native** |
+| **314159** | **0.96977** | 0.95356 | +.01621 | **0.0605** | 0.0931 | +0.0325 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **555555** | **0.90009** | 0.88534 | +.01475 | **0.2015** | 0.2318 | +0.0303 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **777777** | 0.93097 | **0.93170** | −.00073 | 0.1372 | **0.1359** | −0.0013 | drifted (different image) | drifted (different image) | **Native** |
+| **849201** | 0.99831 | **0.99898** | −.00067 | 0.0034 | **0.0021** | −0.0013 | same-image | same-image | **Native** |
+| **1048576** | 0.97394 | **0.97530** | −.00136 | 0.0522 | **0.0495** | −0.0027 | drifted (different image) | drifted (different image) | **Native** |
+| **2847193** | **0.98128** | 0.94809 | +.03319 | **0.0373** | 0.1041 | +0.0668 | same-image | drifted (different image) | **HSWQ** |
+| **5928104** | **0.99251** | 0.98459 | +.00792 | **0.0150** | 0.0308 | +0.0158 | same-image | same-image | **HSWQ** |
+| **7182818** | 0.90367 | **0.91216** | −.00849 | 0.1949 | **0.1761** | −0.0188 | drifted (different image) | drifted (different image) | **Native** |
+| **9999999** | **0.99693** | 0.99673 | +.00020 | **0.0061** | 0.0066 | +0.0004 | same-image | same-image | **HSWQ** |
+| **14285714** | 0.95223 | **0.98612** | −.03389 | 0.0954 | **0.0278** | −0.0677 | drifted (different image) | same-image | **Native** |
+| **27182818** | **0.95249** | 0.84916 | +.10333 | **0.0947** | 0.2997 | +0.2050 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **48151623** | **0.94557** | 0.92976 | +.01581 | **0.1089** | 0.1411 | +0.0322 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **67391024** | **0.98327** | 0.97485 | +.00842 | **0.0335** | 0.0503 | +0.0168 | same-image | drifted (different image) | **HSWQ** |
+| **83910294** | 0.99366 | **0.99793** | −.00427 | 0.0127 | **0.0041** | −0.0085 | same-image | same-image | **Native** |
+| **105829104** | **0.95792** | 0.95064 | +.00728 | **0.0843** | 0.0988 | +0.0145 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **204858291** | **0.98297** | 0.96268 | +.02029 | **0.0340** | 0.0747 | +0.0407 | same-image | drifted (different image) | **HSWQ** |
+| **Mean** | **0.95047** | 0.92978 | **+.02069** | **0.0996** | 0.1410 | **+0.0415** | **1/25 Bifurcated** | 2/25 Bifurcated | **HSWQ (15/25)** |
+
 ---
 
 ## 3. Key Findings and Trajectory Analysis
 
-1. **Bifurcations:**
+1. **Bifurcations (Moody-Moss-Mix-V7.1):**
    Across the 50 seed evaluations (25 per arm), neither arm produces a bifurcated seed — HSWQ ConvRot INT8 0/25 and Native ConvRot INT8 0/25. The same-image seed count is 21/25 in both arms.
-2. **Consistent cosine gain:**
+2. **Consistent cosine gain (Moody-Moss-Mix-V7.1):**
    The mean final cosine is 0.99040 for HSWQ vs 0.98573 for Native (+.00467); HSWQ is ahead on both cosine and MSE in 16 of 25 seeds, Native wins 9, and no seed is mixed.
-3. **Latent MSE reduction:**
+3. **Latent MSE reduction (Moody-Moss-Mix-V7.1):**
    Mean final latent MSE is 0.0192 (HSWQ) vs 0.0286 (Native), about 33% lower error on average.
-4. **Worst-case robustness:**
+4. **Worst-case robustness (Moody-Moss-Mix-V7.1):**
    The worst seed is 0.95654 (HSWQ, seed 105829104) vs 0.92045 (Native, seed 1337). The drifted-seed set moves from {1337, 849201, 9999999, 105829104} (Native) to {1337, 2024, 9999999, 105829104} (HSWQ): seed 849201 returns to the same-image side (0.94127 → 0.99328) while seed 2024 drifts (0.99650 → 0.97459).
-5. **Setup:**
+5. **Setup (Moody-Moss-Mix-V7.1):**
    The checkpoint was benchmarked with bias correction **OFF** (`1off`) and `--keep_sensitive 32` (`s+32`); the run tags match the pack `Moody-Moss-Mix-V7.1_hswq_r128_1off_s32_convrot_int8.safetensors` (5,657,523,266 B) in the ComfyUI models folder.
-6. **Speed:**
+6. **Speed (Moody-Moss-Mix-V7.1):**
    Average wall time per seed from the score log: FP16 15.90 s vs 8.44 s for the HSWQ pack (+46.9%) and 7.03 s for the native pack (+55.7%); the native baseline stays the faster arm.
-7. **Gate:**
+7. **Gate (Moody-Moss-Mix-V7.1):**
    Both arms record `GATE: mean >= 0.95 AND 0/25 bifurcated -> PASS` in the score log.
+
+8. **Bifurcations (Dirty-MossV2):**
+    HSWQ ConvRot INT8 records 1/25 bifurcated (seed 42, max-step-drop 0.0610 at step 23) and Native ConvRot INT8 2/25 (seed 42 at 0.0569 and seed 8888 at 0.0563, both at step 23). The same-image seed count is 10/25 (HSWQ) against 7/25 (Native).
+9. **Consistent cosine gain (Dirty-MossV2):**
+    The mean final cosine is 0.95047 for HSWQ vs 0.92978 for Native (+.02069); HSWQ is ahead on both cosine and MSE in 15 of 25 seeds, Native wins 10, and no seed is mixed.
+10. **Latent MSE reduction (Dirty-MossV2):**
+    Mean final latent MSE is 0.0996 (HSWQ) vs 0.1410 (Native), 29.4% lower error on average.
+11. **Worst-case robustness (Dirty-MossV2):**
+    The worst seed is 42 in both arms — 0.70612 (HSWQ) against 0.72743 (Native) — so the minimum (0.72743 vs 0.70612) and the maximum (0.99898 vs 0.99831) are the two metrics where Native is ahead.
+12. **Setup (Dirty-MossV2):**
+    The checkpoint was benchmarked with bias correction **OFF** (`1off`) and `--keep_sensitive 30` (`s+30`), taken verbatim from the HSWQ run tag in `score_moss_int8.txt`. The log records no pack file name or size for this checkpoint.
+13. **Speed (Dirty-MossV2):**
+    Average wall time per seed from the score log: FP16 30.67 s vs 15.76 s for the HSWQ pack (+48.6%) and 13.10 s for the native pack (+57.3%); the native baseline stays the faster arm.
+14. **Gate (Dirty-MossV2):**
+    Both arms record `GATE: mean >= 0.95 AND 0/25 bifurcated -> FAIL` in the score log. HSWQ clears the mean threshold (0.95047) but has 1/25 bifurcated; Native is below the mean threshold (0.92978) and has 2/25 bifurcated.
 
 ---
 
