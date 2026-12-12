@@ -22,6 +22,9 @@ from comfy_api_nodes.apis.bytedance import (
     RECOMMENDED_PRESETS_SEEDREAM_5_PRO,
     SEEDANCE2_REF_VIDEO_PIXEL_LIMITS,
     SEEDREAM_AUTO_SIZES,
+    SEED_TTS_3_LANGUAGES,
+    SEED_TTS_3_SUBTITLE_LANGUAGES,
+    SEED_TTS_3_VOICES,
     VIDEO_TASKS_EXECUTION_TIME,
     GetAssetResponse,
     Image2VideoTaskCreationRequest,
@@ -29,6 +32,8 @@ from comfy_api_nodes.apis.bytedance import (
     MediaKitTaskCreateResponse,
     MediaKitTaskResponse,
     MediaKitVideoEnhanceRequest,
+    OmniHumanTaskRequest,
+    OmniHumanTaskResponse,
     SeedAudioConfig,
     SeedAudioReference,
     SeedAudioRequest,
@@ -42,6 +47,10 @@ from comfy_api_nodes.apis.bytedance import (
     SeedAudio15Request,
     SeedAudio15Response,
     SeedAudio15Subtitle,
+    SeedTTS3Event,
+    SeedTTS3OutputFormat,
+    SeedTTS3Request,
+    SeedTTS3VoiceSettings,
     Seedance2TaskCreationRequest,
     SeedanceCreateAssetRequest,
     SeedanceCreateAssetResponse,
@@ -83,6 +92,7 @@ from comfy_api_nodes.util import (
     poll_op,
     router_op,
     sync_op,
+    sync_op_raw,
     tensor_to_base64_string,
     upload_audio_to_comfyapi,
     upload_file_to_comfyapi,
@@ -815,8 +825,8 @@ class ByteDanceSeedreamNodeV3(IO.ComfyNode):
                                 default_preset="(2K) Auto",
                                 min_size=240,
                                 supports_background=True,
-                                max_width=8594,
-                                max_height=8594,
+                                max_width=11520,
+                                max_height=11520,
                                 supports_batch=False,
                                 supports_thinking=False,
                                 include_common=True,
@@ -927,8 +937,8 @@ class ByteDanceSeedreamNodeV3(IO.ComfyNode):
                   $in55 := $type($refs) = "number" ? $refs * 0.01144 : 0;
                   $known55 := $isCustom ? $px > 0 : $contains($sp, "k)");
                   $price55 := $isCustom
-                                ? ($px <= 2601123 ? 0.0286 : 0.05005)
-                                : ($contains($sp, "(2k)") ? 0.05005 : 0.0286);
+                                ? ($px <= 2601123 ? 0.0286 : $px <= 4624220 ? 0.05005 : 0.11297)
+                                : ($contains($sp, "(4k)") ? 0.11297 : $contains($sp, "(2k)") ? 0.05005 : 0.0286);
                   $is55
                     ? (
                         $known55
@@ -940,7 +950,7 @@ class ByteDanceSeedreamNodeV3(IO.ComfyNode):
                           : {
                               "type": "range_usd",
                               "min_usd": 0.0286 + $in55,
-                              "max_usd": 0.05005 + $in55,
+                              "max_usd": 0.11297 + $in55,
                               "format": { "suffix": "/Image", "approximate": true }
                             }
                       )
@@ -1011,9 +1021,9 @@ class ByteDanceSeedreamNodeV3(IO.ComfyNode):
                 raise ValueError(
                     f"Minimum image resolution for the selected model is 0.92MP, but {mp_provided:.2f}MP provided."
                 )
-            if out_num_pixels > 4_624_220:
+            if out_num_pixels > 8_294_400:
                 raise ValueError(
-                    f"Maximum image resolution for the selected model is 4.62MP, but {mp_provided:.2f}MP provided."
+                    f"Maximum image resolution for the selected model is 8.29MP, but {mp_provided:.2f}MP provided."
                 )
             if not 1 / 16 <= w / h <= 16:
                 raise ValueError(f"Aspect ratio must be between 1:16 and 16:1, but {w}x{h} provided.")
@@ -4465,6 +4475,154 @@ class ByteDanceSeedAudio15StemSeparationNode(IO.ComfyNode):
         return IO.NodeOutput(*(audio_bytes_to_audio_input(data.getvalue()) for data in downloads))
 
 
+SEED_TTS_3_VOICE_MAP = {label: voice_id for voice_id, label in SEED_TTS_3_VOICES}
+SEED_TTS_3_HAN = (
+    "[\\u2e80-\\u2fd5\\u3005\\u3007\\u3021-\\u3029\\u3038-\\u303b\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufad9]"
+    "|[\\ud840-\\ud8bf][\\udc00-\\udfff]"
+)
+
+
+def _srt_timestamp(seconds: float) -> str:
+    ms = round(seconds * 1000)
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def _seed_tts_3_srt(segments: list[SeedTTS3Event]) -> str:
+    cues = []
+    for segment in segments:
+        text = (segment.text or "").strip()
+        if text and segment.words:
+            start, end = _srt_timestamp(segment.words[0].startTime), _srt_timestamp(segment.words[-1].endTime)
+            cues.append(f"{len(cues) + 1}\n{start} --> {end}\n{text}\n")
+    return "\n".join(cues)
+
+
+class ByteDanceSeedTTS3Node(IO.ComfyNode):
+
+    @classmethod
+    def define_schema(cls) -> IO.Schema:
+        return IO.Schema(
+            node_id="ByteDanceSeedTTS3",
+            display_name="ByteDance Seed TTS 3.0",
+            category="partner/audio/ByteDance",
+            description=(
+                "Turn text into speech with ByteDance Seed TTS 3.0: 538 voices that speak 119 languages and dialects, "
+                "with audio tags such as [laughs] or [whispering] in the text to direct the delivery. "
+                "Returns the audio and SRT subtitles."
+            ),
+            inputs=[
+                IO.String.Input(
+                    "text",
+                    multiline=True,
+                    default="[happy] Welcome to ComfyUI! [laughs] Let's make something amazing together today.",
+                    tooltip=(
+                        "Up to 10,000 characters. Audio tags such as [excited], [whispering], [laughs] or [sighs] "
+                        "change the delivery from where they appear; anything in square brackets is never spoken."
+                    ),
+                ),
+                IO.Combo.Input(
+                    "voice",
+                    options=list(SEED_TTS_3_VOICE_MAP),
+                    default="Ryan (Male, English, American)",
+                    tooltip="Every voice can speak every language.",
+                ),
+                IO.Combo.Input(
+                    "language",
+                    options=list(SEED_TTS_3_LANGUAGES),
+                    default="auto",
+                    tooltip="Sets the accent or dialect; it does not translate the text. auto detects it from the text.",
+                ),
+                IO.Float.Input("speed", default=1.0, min=0.5, max=2.0, step=0.05),
+                IO.Float.Input("volume", default=1.0, min=0.5, max=2.0, step=0.05),
+                IO.Int.Input("pitch", default=0, min=-12, max=12, tooltip="Pitch shift in semitones."),
+                IO.Boolean.Input(
+                    "markdown_filter",
+                    default=True,
+                    tooltip="Removes Markdown such as # and ** so it is not read aloud.",
+                ),
+                _seed_audio_15_seed_input(),
+            ],
+            outputs=[
+                IO.Audio.Output(),
+                IO.String.Output(
+                    display_name="subtitles",
+                    tooltip="SRT, one cue per sentence. Empty for languages without subtitles and when ByteDance "
+                    "returns timings for only part of a long text.",
+                ),
+            ],
+            hidden=[
+                IO.Hidden.auth_token_comfy_org,
+                IO.Hidden.api_key_comfy_org,
+                IO.Hidden.unique_id,
+            ],
+            is_api_node=True,
+            price_badge=IO.PriceBadge(
+                depends_on=IO.PriceBadgeDepends(widgets=["text"]),
+                expr=f"""
+                (
+                  $t := widgets.text;
+                  $type($t) = "string" and $length($t) > 0
+                    ? {{"type":"usd","usd": ($length($t) + $count($match($t, /{SEED_TTS_3_HAN}/))) * 0.0000286}}
+                    : {{"type":"usd","usd": 0.0286, "format":{{"suffix":"/1K chars"}}}}
+                )
+                """,
+            ),
+        )
+
+    @classmethod
+    async def execute(
+        cls,
+        text: str,
+        voice: str,
+        language: str,
+        speed: float,
+        volume: float,
+        pitch: int,
+        markdown_filter: bool,
+        seed: int,
+    ) -> IO.NodeOutput:
+        validate_string(text, strip_whitespace=False, field_name="text", max_length=10000)
+        if not any(char.isalnum() for char in re.sub(r"\[[^\]]*\]", "", text)):
+            raise ValueError("The text has nothing to speak: write some words outside the [tags].")
+        language_code = SEED_TTS_3_LANGUAGES[language]
+        raw = await sync_op_raw(
+            cls,
+            ApiEndpoint(path="/v2/models/byteplus/dola-seed-tts-3.0", method="POST"),
+            data=SeedTTS3Request(
+                voice_id=SEED_TTS_3_VOICE_MAP[voice],
+                text=text,
+                language_code=language_code,
+                output_format=SeedTTS3OutputFormat(format="mp3", sample_rate=24000, bit_rate=160000),
+                voice_settings=SeedTTS3VoiceSettings(speed=speed, volume=volume, pitch=pitch),
+                enable_markdown_filter=markdown_filter,
+                enable_subtitle=language_code in SEED_TTS_3_SUBTITLE_LANGUAGES,
+            ),
+            as_binary=True,
+        )
+        audio = bytearray()
+        segments = []
+        finished = False
+        for line in raw.splitlines():
+            if not line.strip():
+                continue
+            event = SeedTTS3Event.model_validate_json(line)
+            if event.event == "audio":
+                audio += base64.b64decode(event.audio)
+            elif event.event == "alignment":
+                segments.append(event)
+            elif event.event == "error":
+                raise ValueError(f"Seed TTS failed: {event.error.message}")
+            elif event.event == "final":
+                finished = True
+        if not finished:
+            raise ValueError("Seed TTS stopped before the end of the text. Split the text into shorter parts.")
+        output = audio_bytes_to_audio_input(bytes(audio))
+        timed_until = max((segment.words[-1].endTime for segment in segments if segment.words), default=0.0)
+        if output["waveform"].shape[-1] / output["sample_rate"] - timed_until > 5:
+            segments = []
+        return IO.NodeOutput(output, _seed_tts_3_srt(segments))
+
+
 _VCUBE_ENHANCE_VIDEO_ENDPOINT = ApiEndpoint(path="/proxy/byteplusmediakit/api/v1/tools/enhance-video", method="POST")
 _VCUBE_TASK_ENDPOINT_PREFIX = "/proxy/byteplusmediakit/api/v1/tasks/"
 
@@ -4675,6 +4833,111 @@ class ByteDanceVideoEnhanceNode(IO.ComfyNode):
         return IO.NodeOutput(await download_url_to_video_output(task.result.video_url))
 
 
+TALKING_AVATAR_ENDPOINTS = {"OmniHuman 2.0": "/proxy/byteplusomnihuman/v2/tasks"}
+
+
+class ByteDanceTalkingAvatarNode(IO.ComfyNode):
+
+    @classmethod
+    def define_schema(cls) -> IO.Schema:
+        return IO.Schema(
+            node_id="ByteDanceTalkingAvatarNode",
+            display_name="ByteDance Talking Avatar",
+            category="partner/video/ByteDance",
+            description="Animate a portrait into a lip-synced video of the person speaking or singing the audio.",
+            search_aliases=["OmniHuman", "lip sync", "talking head", "talking photo", "avatar"],
+            inputs=[
+                IO.DynamicCombo.Input(
+                    "model",
+                    options=[
+                        IO.DynamicCombo.Option(
+                            "OmniHuman 2.0",
+                            [
+                                IO.Image.Input(
+                                    "image",
+                                    tooltip="Portrait of the person or character to animate. "
+                                    "At least 300 px on each side, aspect ratio between 1:2.5 and 2.5:1.",
+                                ),
+                                IO.Audio.Input(
+                                    "audio",
+                                    tooltip="Speech or singing that drives the video, 4 to 300 seconds. "
+                                    "The video is as long as the audio, rounded up to whole seconds.",
+                                ),
+                                IO.String.Input(
+                                    "prompt",
+                                    multiline=True,
+                                    default="",
+                                    tooltip="Optional direction for movement, emotion and camera. "
+                                    "With several people in the image, say who speaks, e.g. "
+                                    "'Only the woman on the right is speaking.' A dialogue with two voices "
+                                    "is split between two people automatically.",
+                                ),
+                                IO.Int.Input(
+                                    "seed",
+                                    default=42,
+                                    min=0,
+                                    max=2147483647,
+                                    step=1,
+                                    display_mode=IO.NumberDisplay.number,
+                                    control_after_generate=True,
+                                    tooltip="Seed controls whether the node should re-run; "
+                                    "results are non-deterministic regardless of seed.",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+            outputs=[IO.Video.Output()],
+            hidden=[
+                IO.Hidden.auth_token_comfy_org,
+                IO.Hidden.api_key_comfy_org,
+                IO.Hidden.unique_id,
+            ],
+            is_api_node=True,
+            price_badge=IO.PriceBadge(
+                expr="""{"type":"usd","usd":0.1001,"format":{"suffix":"/second"}}""",
+            ),
+        )
+
+    @classmethod
+    async def execute(cls, model: dict) -> IO.NodeOutput:
+        image = model["image"]
+        audio = model["audio"]
+        validate_image_dimensions(image, min_width=300, min_height=300)
+        validate_image_aspect_ratio(image, (1, 2.5), (2.5, 1), strict=False)
+        validate_audio_duration(audio, min_duration=4, max_duration=300)
+        endpoint = TALKING_AVATAR_ENDPOINTS[model["model"]]
+        request = OmniHumanTaskRequest(
+            image_urls=[await upload_image_to_comfyapi(cls, image, wait_label="Uploading image")],
+            audio_url=await upload_audio_to_comfyapi(
+                cls, audio, container_format="mp3", codec_name="libmp3lame", mime_type="audio/mpeg"
+            ),
+            prompt=model["prompt"].strip() or None,
+            enable_watermark=False,
+        )
+        created = await sync_op(
+            cls,
+            ApiEndpoint(path=endpoint, method="POST"),
+            response_model=OmniHumanTaskResponse,
+            data=request,
+        )
+        if not created.data or not created.data.task_id:
+            raise ValueError(f"Task submission failed: {created.message or created.code}")
+        task = await poll_op(
+            cls,
+            ApiEndpoint(path=f"{endpoint}/{created.data.task_id}"),
+            response_model=OmniHumanTaskResponse,
+            status_extractor=lambda r: r.data.status if str(r.code) == "10000" and r.data else "failed",
+            completed_statuses=["done"],
+            failed_statuses=["failed", "not_found", "expired", "canceled"],
+            queued_statuses=["in_queue"],
+            poll_interval=10.0,
+            max_poll_attempts=720,
+        )
+        return IO.NodeOutput(await download_url_to_video_output(task.data.video_url))
+
+
 class ByteDanceExtension(ComfyExtension):
     @override
     async def get_node_list(self) -> list[type[IO.ComfyNode]]:
@@ -4699,7 +4962,9 @@ class ByteDanceExtension(ComfyExtension):
             ByteDanceSeedAudio15VideoToAudioNode,
             ByteDanceSeedAudio15VideoTranslationNode,
             ByteDanceSeedAudio15StemSeparationNode,
+            ByteDanceSeedTTS3Node,
             ByteDanceVideoEnhanceNode,
+            ByteDanceTalkingAvatarNode,
         ]
 
 
