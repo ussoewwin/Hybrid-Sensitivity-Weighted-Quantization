@@ -23,7 +23,7 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Moody-Moss-Mix-V7.1** | s+32 | 1off | **0.99040** | 0.98573 | **+.00467** | **0.0192** | 0.0286 | **0/25 (0%)** | **0/25 (0%)** | **HSWQ** |
 | **Dirty-MossV2** | s+30 | 1off | **0.95047** | 0.92978 | **+.02069** | **0.0996** | 0.1410 | **1/25 (4%)** | 2/25 (8%) | **HSWQ** |
-| **MOSS Image 2.5D sft bf16 mix** | s+10 | 1off | 0.99005 | **0.98957** | −.00047 | **0.0199** | 0.0208 | **0/25 (0%)** | **0/25 (0%)** | mixed (MSE: HSWQ / Cosine: Native) |
+| **MOSS Image 2.5D sft bf16 mix** | s+10 | 1off | **0.99005** | 0.98957 | **+.00047** | **0.0199** | 0.0208 | **0/25 (0%)** | **0/25 (0%)** | **HSWQ** |
 | **Moody-Vivid-Mix-V3** | s+23 | 1off | **0.97689** | 0.96271 | **+.01418** | **0.0462** | 0.0738 | **0/25 (0%)** | 2/25 (8%) | **HSWQ** |
 
 **Winner** = better on both mean cosine and mean MSE.
@@ -124,12 +124,12 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 | Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
 | :--- | :--- | :--- | :--- |
 | **Bias correction** | 1off | — | — |
-| **Mean Final Cosine** (↑ better) | 0.99005 | **0.98957** | Native +.00047 |
+| **Mean Final Cosine** (↑ better) | **0.99005** | 0.98957 | **+.00047** |
 | **Min Final Cosine** (↑ better) | **0.95282** | 0.93829 | **+.01453** |
 | **Max Final Cosine** (↑ better) | **0.99890** | 0.99868 | **+.00022** |
 | **Mean Final Latent MSE** (↓ better) | **0.0199** | 0.0208 | **−0.0009 (4.3% error reduction)** |
 | **Bifurcated Seeds Rate** (↓ better) | **0/25 (0%)** | **0/25 (0%)** | **No bifurcations in either arm** |
-| **Trajectory Verdict** | 22/25 same-image, 3/25 drifted | 23/25 same-image, 2/25 drifted | **No arm wins both means: HSWQ wins MSE, Native wins cosine; HSWQ 12/25 per-seed** |
+| **Trajectory Verdict** | 22/25 same-image, 3/25 drifted | 23/25 same-image, 2/25 drifted | **HSWQ wins both means and 12/25 per-seed comparisons** |
 
 #### Side-by-Side per Seed (MOSS Image 2.5D sft bf16 mix)
 | Seed | HSWQ Cosine | Native Cosine | Δ Cosine (↑ better) | HSWQ MSE | Native MSE | Δ MSE (↓ better) | HSWQ Verdict | Native Verdict | Winner |
@@ -159,7 +159,7 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 | **83910294** | **0.99890** | 0.99800 | +.00090 | **0.0022** | 0.0040 | +0.0018 | same-image | same-image | **HSWQ** |
 | **105829104** | 0.99369 | **0.99776** | −.00407 | 0.0126 | **0.0045** | −0.0081 | same-image | same-image | **Native** |
 | **204858291** | **0.99439** | 0.98184 | +.01255 | **0.0112** | 0.0362 | +0.0250 | same-image | same-image | **HSWQ** |
-| **Mean** | **0.99005** | **0.98957** | **−.00047** | **0.0199** | 0.0208 | **+0.0009** | **0/25 Bifurcated** | **0/25 Bifurcated** | **mixed (HSWQ 12/25)** |
+| **Mean** | **0.99005** | 0.98957 | **+.00047** | **0.0199** | 0.0208 | **+0.0009** | **0/25 Bifurcated** | **0/25 Bifurcated** | **HSWQ (12/25)** |
 
 ### 2.4. Moody-Vivid-Mix-V3 (1off s+23)
 
@@ -238,8 +238,8 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 14. **Gate (Dirty-MossV2):**
     Both arms record `GATE: mean >= 0.95 AND 0/25 bifurcated -> FAIL` in the score log. HSWQ clears the mean threshold (0.95047) but has 1/25 bifurcated; Native is below the mean threshold (0.92978) and has 2/25 bifurcated.
 
-15. **Cosine and MSE split (MOSS Image 2.5D sft bf16 mix):**
-    The two means split for the first time in this report: Native is ahead on mean final cosine (0.98957 vs 0.99005, +.00047) while HSWQ is ahead on mean final latent MSE (0.0199 vs 0.0208, 4.3% lower error), so no arm wins both means and the per-seed tally is 12/25 for HSWQ against 13/25 for Native with no mixed seed.
+15. **Consistent gain on both means (MOSS Image 2.5D sft bf16 mix):**
+    HSWQ is ahead on mean final cosine (0.99005 vs 0.98957, +.00047) and on mean final latent MSE (0.0199 vs 0.0208, 4.3% lower error), winning both means. The per-seed tally is 12/25 for HSWQ against 13/25 for Native with no mixed seed.
 16. **Bifurcations (MOSS Image 2.5D sft bf16 mix):**
     Neither arm produces a bifurcated seed — HSWQ ConvRot INT8 0/25 and Native ConvRot INT8 0/25 — and both arms record `GATE: mean >= 0.95 AND 0/25 bifurcated -> PASS`. The same-image seed count is 22/25 (HSWQ) against 23/25 (Native).
 17. **Worst-case robustness (MOSS Image 2.5D sft bf16 mix):**
