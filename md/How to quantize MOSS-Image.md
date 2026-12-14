@@ -4,6 +4,8 @@ Use **HSWQ v1.0** (`moss/hswq_convrot_int8_moss_v1.0.py`) as the main path for t
 
 The post-convert fidelity benchmark is **latent-space trajectory divergence** (per-step cosine + bifurcation detection) with the deterministic 25-seed set, which is a stronger measure than decoded SSIM for quantization accuracy.
 
+**Anime-style checkpoints are not recommended for quantization on this family.** Many anime-style checkpoints already collapse to 0.9 or below in mean final cosine at the plain all-INT8 stage (native ConvRot INT8), and the HSWQ v1.0 sensitivity protection does not lift them past the 0.95 gate. Check a checkpoint with the 25-seed trajectory comparison before relying on either path.
+
 ## Clone the repository
 
 ```bash
