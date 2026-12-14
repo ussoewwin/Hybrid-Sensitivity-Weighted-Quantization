@@ -27,6 +27,7 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 | **Moody-Vivid-Mix-V3** | s+23 | 1off | **0.97689** | 0.96271 | **+.01418** | **0.0462** | 0.0738 | **0/25 (0%)** | 2/25 (8%) | **HSWQ** |
 | **1111_hina_MOSSImage_R4** | s+30 | 1off | **0.97345** | 0.96817 | **+.00528** | **0.0537** | 0.0649 | 1/25 (4%) | 1/25 (4%) | **HSWQ** |
 | **juggernaut_moss_v1** | s+20 | 1off | **0.97225** | 0.96406 | **+.00818** | **0.0559** | 0.0727 | 1/25 (4%) | **0/25 (0%)** | **HSWQ** |
+| **kromoss v1.0** | s+30 | 1off | **0.98256** | 0.97813 | **+.00443** | **0.0350** | 0.0440 | **0/25 (0%)** | **0/25 (0%)** | **HSWQ** |
 
 **Winner** = better on both mean cosine and mean MSE.
 
@@ -292,6 +293,49 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 | **204858291** | 0.98869 | **0.98997** | −.00128 | 0.0227 | **0.0202** | −0.0025 | same-image | same-image | **Native** |
 | **Mean** | **0.97225** | 0.96406 | **+.00818** | **0.0559** | 0.0727 | **+0.0168** | 1/25 Bifurcated | **0/25 Bifurcated** | **HSWQ (14/25)** |
 
+### 2.7. kromoss v1.0 (1off s+30)
+
+#### Metric Overview
+| Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
+| :--- | :--- | :--- | :--- |
+| **Bias correction** | 1off | — | — |
+| **Mean Final Cosine** (↑ better) | **0.98256** | 0.97813 | **+.00443** |
+| **Min Final Cosine** (↑ better) | **0.94199** | 0.91625 | **+.02574** |
+| **Max Final Cosine** (↑ better) | 0.99851 | **0.99868** | **−.00017** |
+| **Mean Final Latent MSE** (↓ better) | **0.0350** | 0.0440 | **−0.0090 (20.4% error reduction)** |
+| **Bifurcated Seeds Rate** (↓ better) | **0/25 (0%)** | **0/25 (0%)** | **No bifurcations in either arm** |
+| **Trajectory Verdict** | 20/25 same-image, 5/25 drifted | 17/25 same-image, 8/25 drifted | **HSWQ wins both means and 17/25 per-seed comparisons; both arms PASS** |
+
+#### Side-by-Side per Seed (kromoss v1.0)
+| Seed | HSWQ Cosine | Native Cosine | Δ Cosine (↑ better) | HSWQ MSE | Native MSE | Δ MSE (↓ better) | HSWQ Verdict | Native Verdict | Winner |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **42** | **0.98731** | 0.98383 | +.00348 | **0.0254** | 0.0325 | +0.0071 | same-image | same-image | **HSWQ** |
+| **1337** | 0.98046 | **0.98419** | −.00373 | 0.0391 | **0.0316** | −0.0075 | same-image | same-image | **Native** |
+| **2024** | 0.98692 | **0.98820** | −.00128 | 0.0262 | **0.0236** | −0.0026 | same-image | same-image | **Native** |
+| **8888** | **0.99786** | 0.99609 | +.00177 | **0.0043** | 0.0078 | +0.0035 | same-image | same-image | **HSWQ** |
+| **12345** | **0.96369** | 0.96007 | +.00362 | **0.0732** | 0.0805 | +0.0073 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **45678** | 0.99169 | **0.99259** | −.00090 | 0.0166 | **0.0148** | −0.0018 | same-image | same-image | **Native** |
+| **98765** | **0.99287** | 0.98570 | +.00717 | **0.0143** | 0.0287 | +0.0144 | same-image | same-image | **HSWQ** |
+| **102030** | **0.98844** | 0.95293 | +.03551 | **0.0232** | 0.0948 | +0.0716 | same-image | drifted (different image) | **HSWQ** |
+| **246810** | 0.98182 | **0.99224** | −.01042 | 0.0364 | **0.0156** | −0.0209 | same-image | same-image | **Native** |
+| **314159** | **0.94920** | 0.93087 | +.01833 | **0.1021** | 0.1390 | +0.0369 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **555555** | **0.99523** | 0.99208 | +.00315 | **0.0096** | 0.0159 | +0.0063 | same-image | same-image | **HSWQ** |
+| **777777** | 0.98018 | **0.98699** | −.00681 | 0.0395 | **0.0260** | −0.0135 | same-image | same-image | **Native** |
+| **849201** | **0.98195** | 0.97535 | +.00660 | **0.0361** | 0.0494 | +0.0132 | same-image | drifted (different image) | **HSWQ** |
+| **1048576** | **0.94199** | 0.91625 | +.02574 | **0.1169** | 0.1696 | +0.0527 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **2847193** | 0.98200 | **0.99276** | −.01076 | 0.0360 | **0.0145** | −0.0215 | same-image | same-image | **Native** |
+| **5928104** | **0.96925** | 0.96609 | +.00316 | **0.0616** | 0.0678 | +0.0062 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **7182818** | **0.99851** | 0.99785 | +.00066 | **0.0030** | 0.0043 | +0.0013 | same-image | same-image | **HSWQ** |
+| **9999999** | **0.99300** | 0.98559 | +.00741 | **0.0141** | 0.0289 | +0.0148 | same-image | same-image | **HSWQ** |
+| **14285714** | **0.98953** | 0.98109 | +.00844 | **0.0211** | 0.0384 | +0.0172 | same-image | same-image | **HSWQ** |
+| **27182818** | **0.98228** | 0.97437 | +.00791 | **0.0355** | 0.0513 | +0.0158 | same-image | drifted (different image) | **HSWQ** |
+| **48151623** | **0.99834** | 0.99558 | +.00276 | **0.0033** | 0.0089 | +0.0055 | same-image | same-image | **HSWQ** |
+| **67391024** | 0.99752 | **0.99868** | −.00116 | 0.0050 | **0.0027** | −0.0023 | same-image | same-image | **Native** |
+| **83910294** | 0.95351 | **0.95505** | −.00154 | 0.0927 | **0.0897** | −0.0030 | drifted (different image) | drifted (different image) | **Native** |
+| **105829104** | **0.99024** | 0.98775 | +.00249 | **0.0195** | 0.0245 | +0.0050 | same-image | same-image | **HSWQ** |
+| **204858291** | **0.99014** | 0.98097 | +.00917 | **0.0197** | 0.0382 | +0.0185 | same-image | same-image | **HSWQ** |
+| **Mean** | **0.98256** | 0.97813 | **+.00443** | **0.0350** | 0.0440 | **+0.0090** | **0/25 Bifurcated** | **0/25 Bifurcated** | **HSWQ (17/25)** |
+
 ---
 
 ## 3. Key Findings and Trajectory Analysis
@@ -358,6 +402,13 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
     The worst seed is 83910294 in both arms — 0.78840 (HSWQ, bifurcated) against 0.82504 (Native, drifted) — and the drifted-seed set moves from {42, 1337, 2024, 8888, 314159, 777777, 1048576, 27182818, 83910294} (Native) to {42, 1337, 2024, 8888, 314159, 555555, 777777, 1048576, 27182818} (HSWQ): seed 555555 leaves the same-image side (Native 0.98704 → HSWQ 0.97555) and seed 83910294 crosses from drifted into bifurcated (0.82504 → 0.78840).
 29. **Setup and speed (juggernaut_moss_v1):**
     Bias correction **OFF** (`1off`) and `--keep_sensitive 20` (`s+20`), taken verbatim from the HSWQ run tag in `score_moss_int8.txt`; the log records no pack file name or size for this checkpoint. Average wall time per seed: FP16 15.19 s vs 7.55 s for the HSWQ pack (+50.3%) and 6.55 s for the native pack (+56.9%); the native baseline stays the faster arm.
+
+30. **Gate and means (kromoss v1.0):**
+    Both arms record `GATE: mean >= 0.95 AND 0/25 bifurcated -> PASS`. HSWQ is ahead on mean final cosine (0.98256 vs 0.97813, +.00443) and mean final latent MSE (0.0350 vs 0.0440, 20.4% lower error), winning both means and 17 of 25 per-seed comparisons (Native 8, no mixed seeds).
+31. **Worst-case robustness (kromoss v1.0):**
+    The worst seed is 1048576 in both arms — 0.94199 (HSWQ) against 0.91625 (Native) — and the drifted-seed set moves from {12345, 102030, 314159, 849201, 1048576, 5928104, 27182818, 83910294} (Native) to {12345, 314159, 1048576, 5928104, 83910294} (HSWQ): seeds 102030 (0.95293 → 0.98844), 849201 (0.97535 → 0.98195) and 27182818 (0.97437 → 0.98228) return to the same-image side. The maximum final cosine is the one metric where Native is ahead (0.99868 vs 0.99851).
+32. **Setup and speed (kromoss v1.0):**
+    Bias correction **OFF** (`1off`) and `--keep_sensitive 30` (`s+30`), taken verbatim from the HSWQ run tag in `score_moss_int8.txt`; the log records no pack file name or size for this checkpoint. Average wall time per seed: FP16 15.91 s vs 8.22 s for the HSWQ pack (+48.4%) and 6.85 s for the native pack (+56.9%); the native baseline stays the faster arm.
 
 ---
 
