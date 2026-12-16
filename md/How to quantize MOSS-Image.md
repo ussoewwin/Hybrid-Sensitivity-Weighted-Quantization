@@ -6,6 +6,8 @@ The post-convert fidelity benchmark is **latent-space trajectory divergence** (p
 
 **Anime-style checkpoints are not recommended for quantization on this family.** Many anime-style checkpoints already collapse to 0.9 or below in mean final cosine at the plain all-INT8 stage (native ConvRot INT8), and the HSWQ v1.0 sensitivity protection does not lift them past the 0.95 gate. Check a checkpoint with the 25-seed trajectory comparison before relying on either path.
 
+**Recommended path by checkpoint style:** for realistic-photo checkpoints use **HSWQ v1.0** (`moss/hswq_convrot_int8_moss_v1.0.py`, `--keep_sensitive`); for anime-style checkpoints use the **HSWQ v1.1 reverse** path (`moss/diag_impact.py` → `moss/gen_reverse_int8.py`, or `--impact` + `--keep_sensitive K`), reverting **a larger number of layers to fp16** than for a realistic-photo checkpoint.
+
 ## Clone the repository
 
 ```bash
@@ -73,6 +75,8 @@ The native converter above is the plain compression path. The **HSWQ v1.0** conv
 DualMonitor calibration, Card 1 bias correction and data-driven sensitivity protection on top of
 the same ConvRot INT8 pack. It detects MOSS-Image by the same signature
 (`shared_block_modulation.weight` + `layers.0.proj.ffn_up_gate.weight`) and is fatal on failure.
+
+**For realistic-photo checkpoints this v1.0 path is the recommended one.**
 
 **`--keep_sensitive M` is required, not optional.** Without it the converter packs exactly the same
 ConvRot-eligible layers as the native converter, so the result *is* the native pack: on a synthetic
@@ -177,6 +181,8 @@ measured **trajectory impact** and returns the most sensitive layers from ConvRo
 original bf16/fp16 dtype. It does not build a W4A8 pack; the output is the same ConvRot INT8
 layout (protected layers in their original dtype, the rest `int8_tensorwise` with the ConvRot
 stamp).
+
+**For anime-style checkpoints this reverse path is recommended, reverting a larger number of layers to fp16 than for a realistic-photo checkpoint** (increase `K` in `gen_reverse_int8.py` or `--keep_sensitive K`).
 
 **The ranking (`moss/diag_impact.py`).** One candidate layer at a time is replaced by its true
 ConvRot INT8 reconstruction in the original basis (the effective weight the rotated pack applies),
