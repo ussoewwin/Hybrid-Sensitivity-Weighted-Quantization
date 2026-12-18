@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.6.2
+
+**The MOSS-Image HSWQ ConvRot INT8 v1.1 trajectory-impact reverse path added** - `moss/diag_impact.py`, `moss/gen_reverse_int8.py` and `moss/hswq_convrot_int8_moss_v1.1.py` add the reverse method: every ConvRot-eligible layer is ranked by its measured trajectory impact and the most sensitive layers are returned from ConvRot INT8 to their original bf16/fp16 dtype.
+
+- **The ranking:** `moss/diag_impact.py` replaces one candidate layer at a time with its true ConvRot INT8 reconstruction in the original basis on the FP16/bf16 base and records the per-step latent drift of the production sampler (`comfy.sample.sample`, same protocol as `benchmark/moss_int8_traj_compare.py`); the score is the mean relative MSE over the steps (ascending = safest, descending = most sensitive). It loads the MOSS-Image text encoder (`CLIPType.MOSS_IMAGE`) and uses the MOSS-Image latent `[1, 128, H/16, W/16]`; the signature check is fatal on failure.
+
+- **The reverse builder:** `moss/gen_reverse_int8.py` starts from the complete all-INT8 ConvRot pack and reverts the K highest-impact layers back to bf16/fp16 using the original base checkpoint (`--fp16`, required). A reverted layer takes its original weight, its `.weight_scale` and `.comfy_quant` are removed, the layer leaves `_quantization_metadata.layers`, and a `.bias` carried by the base is restored with the weight.
+
+- **The v1.1 converter:** `moss/hswq_convrot_int8_moss_v1.1.py` writes the complete all-INT8 ConvRot pack with `--keep_sensitive 0` (default); with `--impact <impact.json> --keep_sensitive K` it applies the same top-K reverse in one pass. `--keep_sensitive K` without `--impact` is an error in v1.1 (the DualMonitor x HistMSE composite ranking is the v1.0 path; DualMonitor remains for Card 1 only).
+
+- **The checkpoint-style guidance:** `md/How to quantize MOSS-Image.md` documents the v1.1 reverse (ranking, reverse builder, one-pass form) and recommends HSWQ v1.0 for realistic-photo checkpoints, while anime-style checkpoints use HSWQ v1.1 and revert a larger number of layers to fp16.
+
+Release notes: [v2.6.2](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization/releases/tag/v2.6.2)
+
 ## v2.6.1
 
 **The MOSS-Image HSWQ ConvRot INT8 quantization method published as a how-to** - `md/How to quantize MOSS-Image.md` carries the v1.0 pipeline from model detection to the ComfyUI node, and states the one flag that makes the conversion HSWQ rather than a plain all-INT8 pack.
