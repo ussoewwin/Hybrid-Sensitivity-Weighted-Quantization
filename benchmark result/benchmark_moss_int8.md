@@ -11,7 +11,10 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 |-------|---------|
 | `1on` | Bias correction **ON** (`--bias_correction`) |
 | `1off` | Bias correction **OFF** |
-| `s+N` | `--keep_sensitive N`: the top N highest-error DiT weights are reverted to their original dtype by the DualMonitor × HistMSE composite ranking (picks from the pool of INT8-quantized layers) |
+| `s+N` | HSWQ v1.0 `--keep_sensitive N`: the top N highest-error DiT weights are reverted to their original dtype by the DualMonitor × HistMSE composite ranking (picks from the pool of INT8-quantized layers) |
+| `rN` | HSWQ v1.1 reverse (K = N, e.g. `r100`): the top N highest trajectory-impact layers from the `moss/diag_impact.py` ranking are reverted from ConvRot INT8 to their original bf16/fp16 dtype by `moss/gen_reverse_int8.py` (equivalently `--impact <json>` + `--keep_sensitive N` on `moss/hswq_convrot_int8_moss_v1.1.py`) |
+
+This report mixes HSWQ v1.0 arms (`s+N`, DualMonitor × HistMSE composite protection) with the HSWQ v1.1 reverse arm (`rN`, trajectory-impact reverse: the top N highest-impact layers reverted to bf16/fp16).
 
 ---
 
@@ -28,6 +31,7 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 | **1111_hina_MOSSImage_R4** | s+30 | 1off | **0.97345** | 0.96817 | **+.00528** | **0.0537** | 0.0649 | 1/25 (4%) | 1/25 (4%) | **HSWQ** |
 | **juggernaut_moss_v1** | s+20 | 1off | **0.97225** | 0.96406 | **+.00818** | **0.0559** | 0.0727 | 1/25 (4%) | **0/25 (0%)** | **HSWQ** |
 | **kromoss v1.0** | s+30 | 1off | **0.98256** | 0.97813 | **+.00443** | **0.0350** | 0.0440 | **0/25 (0%)** | **0/25 (0%)** | **HSWQ** |
+| **OneObsession_BASE_v2** | r100 | 1off | **0.95108** | 0.90663 | **+.04446** | **0.0980** | 0.1861 | **1/25 (4%)** | 4/25 (16%) | **HSWQ** |
 
 **Winner** = better on both mean cosine and mean MSE.
 
@@ -336,6 +340,49 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 | **204858291** | **0.99014** | 0.98097 | +.00917 | **0.0197** | 0.0382 | +0.0185 | same-image | same-image | **HSWQ** |
 | **Mean** | **0.98256** | 0.97813 | **+.00443** | **0.0350** | 0.0440 | **+0.0090** | **0/25 Bifurcated** | **0/25 Bifurcated** | **HSWQ (17/25)** |
 
+### 2.8. OneObsession_BASE_v2 (1off r100)
+
+#### Metric Overview
+| Metric / Property | HSWQ ConvRot INT8 | Native ConvRot INT8 (Full Model) | Advantage |
+| :--- | :--- | :--- | :--- |
+| **Bias correction** | 1off | — | — |
+| **Mean Final Cosine** (↑ better) | **0.95108** | 0.90663 | **+.04446** |
+| **Min Final Cosine** (↑ better) | **0.74043** | 0.62502 | **+.11541** |
+| **Max Final Cosine** (↑ better) | **0.99605** | 0.99278 | **+.00327** |
+| **Mean Final Latent MSE** (↓ better) | **0.0980** | 0.1861 | **−0.0882 (47.4% error reduction)** |
+| **Bifurcated Seeds Rate** (↓ better) | **1/25 (4%)** | 4/25 (16%) | **HSWQ 1/25 vs Native 4/25** |
+| **Trajectory Verdict** | 5/25 same-image, 19/25 drifted, 1/25 bifurcated | 4/25 same-image, 17/25 drifted, 4/25 bifurcated | **HSWQ wins both means and 19/25 per-seed comparisons; both arms FAIL** |
+
+#### Side-by-Side per Seed (OneObsession_BASE_v2)
+| Seed | HSWQ Cosine | Native Cosine | Δ Cosine (↑ better) | HSWQ MSE | Native MSE | Δ MSE (↓ better) | HSWQ Verdict | Native Verdict | Winner |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **42** | **0.98648** | 0.98021 | +.00627 | **0.0270** | 0.0396 | +0.0125 | same-image | same-image | **HSWQ** |
+| **1337** | **0.97440** | 0.96783 | +.00657 | **0.0513** | 0.0644 | +0.0131 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **2024** | **0.98592** | 0.96973 | +.01619 | **0.0282** | 0.0603 | +0.0321 | same-image | drifted (different image) | **HSWQ** |
+| **8888** | **0.97721** | 0.96709 | +.01012 | **0.0456** | 0.0658 | +0.0202 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **12345** | 0.97267 | **0.97721** | −.00454 | 0.0547 | **0.0456** | −0.0091 | drifted (different image) | drifted (different image) | **Native** |
+| **45678** | **0.96385** | 0.96204 | +.00181 | **0.0722** | 0.0760 | +0.0038 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **98765** | **0.96105** | 0.95054 | +.01051 | **0.0783** | 0.0994 | +0.0211 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **102030** | **0.96491** | 0.91987 | +.04504 | **0.0704** | 0.1603 | +0.0899 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **246810** | **0.91242** | 0.88822 | +.02420 | **0.1752** | 0.2238 | +0.0486 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **314159** | **0.94330** | 0.89689 | +.04641 | **0.1138** | 0.2046 | +0.0908 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **555555** | **0.99011** | 0.98118 | +.00893 | **0.0198** | 0.0377 | +0.0179 | same-image | same-image | **HSWQ** |
+| **777777** | **0.97995** | 0.91549 | +.06446 | **0.0401** | 0.1685 | +0.1284 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **849201** | **0.97334** | 0.86927 | +.10407 | **0.0535** | 0.2621 | +0.2086 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **1048576** | **0.91247** | 0.90277 | +.00970 | **0.1751** | 0.1932 | +0.0181 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **2847193** | 0.90831 | **0.92158** | −.01327 | 0.1840 | **0.1575** | −0.0265 | drifted (different image) | drifted (different image) | **Native** |
+| **5928104** | **0.98183** | 0.76654 | +.21529 | **0.0365** | 0.4736 | +0.4371 | same-image | bifurcated @step 24 | **HSWQ** |
+| **7182818** | **0.85934** | 0.76448 | +.09486 | **0.2843** | 0.4686 | +0.1843 | drifted (different image) | bifurcated @step 24 | **HSWQ** |
+| **9999999** | **0.74043** | 0.68643 | +.05400 | **0.5168** | 0.6176 | +0.1008 | bifurcated @step 24 | bifurcated @step 24 | **HSWQ** |
+| **14285714** | **0.97120** | 0.91580 | +.05540 | **0.0576** | 0.1679 | +0.1103 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **27182818** | 0.94970 | **0.94992** | −.00022 | 0.1005 | **0.1001** | −0.0004 | drifted (different image) | drifted (different image) | **Native** |
+| **48151623** | 0.94892 | **0.96751** | −.01859 | 0.1026 | **0.0651** | −0.0375 | drifted (different image) | drifted (different image) | **Native** |
+| **67391024** | 0.96806 | **0.99278** | −.02472 | 0.0638 | **0.0144** | −0.0493 | drifted (different image) | same-image | **Native** |
+| **83910294** | **0.97758** | 0.94074 | +.03684 | **0.0449** | 0.1184 | +0.0735 | drifted (different image) | drifted (different image) | **HSWQ** |
+| **105829104** | 0.97759 | **0.98653** | −.00894 | 0.0448 | **0.0269** | −0.0179 | drifted (different image) | same-image | **Native** |
+| **204858291** | **0.99605** | 0.62502 | +.37103 | **0.0079** | 0.7419 | +0.7340 | same-image | bifurcated @step 24 | **HSWQ** |
+| **Mean** | **0.95108** | 0.90663 | **+.04446** | **0.0980** | 0.1861 | **+0.0882** | **1/25 Bifurcated** | 4/25 Bifurcated | **HSWQ (19/25)** |
+
 ---
 
 ## 3. Key Findings and Trajectory Analysis
@@ -410,6 +457,13 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 32. **Setup and speed (kromoss v1.0):**
     Bias correction **OFF** (`1off`) and `--keep_sensitive 30` (`s+30`), taken verbatim from the HSWQ run tag in `score_moss_int8.txt`; the log records no pack file name or size for this checkpoint. Average wall time per seed: FP16 15.91 s vs 8.22 s for the HSWQ pack (+48.4%) and 6.85 s for the native pack (+56.9%); the native baseline stays the faster arm.
 
+33. **Gate result (OneObsession_BASE_v2, HSWQ v1.1 reverse `r100`):**
+    Both arms record `GATE: mean >= 0.95 AND 0/25 bifurcated -> FAIL`. HSWQ records mean 0.95108 with 1/25 bifurcated (seed 9999999, max-step-drop 0.0619 at step 24); Native records mean 0.90663 with 4/25 bifurcated (seeds 5928104 at 0.0579, 7182818 at 0.0574, 9999999 at 0.0740 and 204858291 at 0.0873, all at step 24). HSWQ is ahead on mean final cosine (0.95108 vs 0.90663, +.04446) and mean final latent MSE (0.0980 vs 0.1861, 47.4% lower error), winning both means and 19 of 25 per-seed comparisons (Native 6, no mixed seeds).
+34. **Worst-case robustness (OneObsession_BASE_v2):**
+    The worst seed in the HSWQ arm is 9999999 (0.74043, bifurcated) and the worst in the Native arm is 204858291 (0.62502, bifurcated). The drifted-seed set moves from {1337, 2024, 8888, 12345, 45678, 98765, 102030, 246810, 314159, 777777, 849201, 1048576, 2847193, 14285714, 27182818, 48151623, 83910294} (Native) to {1337, 8888, 12345, 45678, 98765, 102030, 246810, 314159, 777777, 849201, 1048576, 2847193, 7182818, 14285714, 27182818, 48151623, 67391024, 83910294, 105829104} (HSWQ): seeds 2024 (0.96973 -> 0.98592), 5928104 (0.76654 -> 0.98183) and 204858291 (0.62502 -> 0.99605) return to the same-image side (5928104 and 204858291 leave the bifurcated side), 7182818 moves from bifurcated to drifted (0.76448 -> 0.85934), 67391024 (0.99278 -> 0.96806) and 105829104 (0.98653 -> 0.97759) drift, and 9999999 remains bifurcated (0.68643 -> 0.74043).
+35. **Setup and speed (OneObsession_BASE_v2):**
+    Bias correction **OFF** (`1off`) and the **HSWQ v1.1 reverse arm `r100`** (K = 100 layers returned to their original dtype by the trajectory-impact reverse ranking), so this report mixes HSWQ v1.0 arms (`s+N`) with a HSWQ v1.1 arm (`rN`). The log records no pack file name or size for this checkpoint. Average wall time per seed: FP16 15.67 s vs 11.68 s for the HSWQ pack (+25.4%) and 6.82 s for the native pack (+56.5%); the native baseline stays the faster arm.
+
 ---
 
 ## 4. Metric Definitions
@@ -423,5 +477,5 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
   - `drifted (different image)`: gradual, continuous deviation across steps while maintaining coherent compositional structure.
   - `bifurcated @step N`: discontinuous trajectory jump at step N.
 - **Bias correction:** `1on` = bias correction ON (`--bias_correction`), `1off` = bias correction OFF. Taken verbatim from the HSWQ run tag in `score_moss_int8.txt`.
-- **Setup tags:** `s+N` = `--keep_sensitive N` (the top N highest-error DiT weights are reverted to their original dtype by the DualMonitor × HistMSE composite ranking; picks from the pool of INT8-quantized layers). Taken verbatim from the HSWQ run tag in `score_moss_int8.txt`.
+- **Setup tags:** `s+N` = HSWQ v1.0 `--keep_sensitive N` (the top N highest-error DiT weights are reverted to their original dtype by the DualMonitor × HistMSE composite ranking; picks from the pool of INT8-quantized layers); `rN` = HSWQ v1.1 reverse with K = N (the top N highest trajectory-impact layers from `moss/diag_impact.py` are reverted from ConvRot INT8 to their original bf16/fp16 dtype by `moss/gen_reverse_int8.py`). Taken verbatim from the HSWQ run tag in `score_moss_int8.txt`.
 - **Protocol:** 25 seeds as recorded in `score_moss_int8.txt` — 42, 1337, 2024, 8888, 12345, 45678, 98765, 102030, 246810, 314159, 555555, 777777, 849201, 1048576, 2847193, 5928104, 7182818, 9999999, 14285714, 27182818, 48151623, 67391024, 83910294, 105829104, 204858291. The score log does not record the step count or sampler settings; the script defaults are 25 steps, 1024×1024, cfg 1.0, euler / simple. See [How to quantize MOSS-Image.md](../md/How%20to%20quantize%20MOSS-Image.md).
