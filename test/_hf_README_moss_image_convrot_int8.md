@@ -40,20 +40,6 @@ High-fidelity **HSWQ ConvRot INT8** quantization for **MOSS-Image** diffusion mo
 
 ---
 
-## 📊 Benchmark (25-Seed Latent Trajectory)
-
-Deterministic 25-seed latent-trajectory comparison on `OneObsession_BASE_v2` (25 steps, 1024×1024, CFG 1.0, `euler` / `simple`; see [`benchmark result/score_moss_int8.txt`](https://github.com/ussoewwin/Hybrid-Sensitivity-Weighted-Quantization/blob/main/benchmark%20result/score_moss_int8.txt)):
-
-| Model | Mean Final Cosine (↑) | Min / Max Cosine | Mean Final MSE (↓) | Bifurcated Seeds (↓) | Avg Wall Time / Seed | Trajectory Verdict |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Original FP16 / BF16 | 1.00000 | — | 0.0000 | 0/25 (0%) | 15.67s | Baseline |
-| Native ConvRot INT8 (Full Model) | 0.90663 | 0.62502 / 0.99278 | 0.1861 | 4/25 (16%) | 6.82s (+56.5%) | 4/25 same-image, 17/25 drifted, 4/25 bifurcated |
-| **HSWQ v1.1 Reverse ConvRot INT8 (`1off`, `r100`)** | **0.95108** (+0.04446) | **0.74043 / 0.99605** | **0.0980** (−47.4% error) | **1/25 (4%)** | **11.68s (+25.4%)** | **5/25 same-image, 19/25 drifted, 1/25 bifurcated (19/25 wins)** |
-
-*Note: Anime-style MOSS-Image checkpoints are substantially more sensitive to uniform INT8 quantization than realistic-photo checkpoints (plain all-INT8 drops to 0.90663 mean cosine with 4/25 bifurcations). HSWQ v1.1 reverse protection (`r100`) lifts mean cosine above 0.95 and cuts latent MSE nearly in half.*
-
----
-
 ## 🚀 Usage in ComfyUI
 
 1. Ensure `comfy_kitchen` is installed for ConvRot INT8 execution (and optionally install [ComfyUI-HSWQ-Loader-and-Tools](https://github.com/ussoewwin/ComfyUI-HSWQ-Loader-and-Tools)).
