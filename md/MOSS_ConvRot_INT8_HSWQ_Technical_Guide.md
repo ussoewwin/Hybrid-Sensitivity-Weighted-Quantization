@@ -59,11 +59,11 @@ checkpoint and the same seed list.
 | **kept (other)** | Every key the loop does not pack and does not revert: 1-D norms, biases, and non-diffusion tensors. Measured: **193** (177 norms + 16 biases). |
 | **ConvRot** | The pair of operations $W_{\text{rot}} = W H^\top$ applied offline and $x' = x H$ applied online, per group of `in_features`. Stamped per layer as `convrot: true` with `convrot_groupsize`. |
 | **group size $g$** | The power-of-4 divisor of `in_features` chosen by `convrot_group_size_for_features`; the rotation never mixes channels across a group boundary. Measured distribution on the reference pack: **152** layers at 256 and **1** at 64. |
-| **tensorwise INT8** | One `float32` scale per tensor, $s = \max|W| / 127$. Used for plain (non-ConvRot) layers. |
-| **channelwise INT8** | One `float32` scale per output channel, $s_o = \max|W_o| / 127$. Used for **every** ConvRot layer and, with `--per_channel_int8`, for plain layers too. |
+| **tensorwise INT8** | One `float32` scale per tensor, $s = \max\lvert W \rvert / 127$. Used for plain (non-ConvRot) layers. |
+| **channelwise INT8** | One `float32` scale per output channel, $s_o = \max\lvert W_o \rvert / 127$. Used for **every** ConvRot layer and, with `--per_channel_int8`, for plain layers too. |
 | **protected layer** | A candidate the HSWQ run returns to its original dtype after the INT8 pass, by the composite ranking of §8. Measured on the reference pack: **32**. |
 | **M** | `--keep_sensitive M`: the number of highest-composite layers reverted. A per-checkpoint search value, not a method constant. |
-| **DualMonitor** | The forward-hook accumulator that records $\mathbb{E}[x]$, $\mathbb{E}[x^2]$ and $\mathbb{E}[|x|]$ per input channel, weighted by the timestep factor $1-t$. |
+| **DualMonitor** | The forward-hook accumulator that records $\mathbb{E}[x]$, $\mathbb{E}[x^2]$ and $\mathbb{E}[\lvert x \rvert]$ per input channel, weighted by the timestep factor $1-t$. |
 | **dynamic axis** | Per-layer activation-weighted relative weight error, $\lVert (W - W_q)\sqrt{\mathbb{E}[x^2]} \rVert / \lVert W\sqrt{\mathbb{E}[x^2]} \rVert$ — what the error costs **through the activations the model actually produces**. |
 | **static axis (HistMSE)** | Per-layer weighted-histogram distortion of the weight under an E4M3 grid at its own optimal `amax` — what the weight's distribution would cost **in isolation**. |
 | **composite** | The pool-midrank weighted geometric mean of the two axes (§8.4); higher means a stronger claim to protection. |
@@ -138,18 +138,22 @@ def convrot_group_size_for_features(n, preferred=256):
     return None
 ```
 
-The rule returns the **largest power of 4 not greater than `preferred` that divides `in_features`**,
-or `None` when `in_features < 4` or no such divisor exists. The loop walks $256 \to 64 \to 16 \to 4$
-and stops at the first divisor. Measured on the reference pack, the
-prediction and the stamp agree on **all 153** INT8 layers (0 mismatches):
+The loop tests `preferred`, then `preferred // 4`, `preferred // 16`, … while the value is ≥ 4, and
+returns the first one that is a power of 4 and divides `in_features`; otherwise `None`. With the
+default `--group_size 256` it walks $256 \to 64 \to 16 \to 4$ — the **largest power of 4 not greater
+than 256 that divides `in_features`**. The equivalence to "the largest power of 4 ≤ `preferred`"
+holds only when `preferred` is itself a power of 4: with `preferred = 512` every tested value
+(512, 128, 32, 8) fails the power-of-4 test and the function returns `None` for a width that 256
+divides. Measured on the reference pack, the prediction and the stamp agree on **all 153** INT8
+layers (0 mismatches):
 
 | `in_features` $K$ | Layers | Predicted $g$ | Stamped $g$ | Which tensors |
 |---|---|---|---|---|
 | 128 | 1 | 64 | 64 | `video_embedder` — 128 is not divisible by 256, but is by 64 |
 | 256 | 1 | 256 | 256 | `time_embedding.0` |
-| 3072 | 123 INT8 + 15 kept | 256 | 256 (INT8) | `proj.qkv`, `proj.o`, `text_embedder.*`, `time_embedding.2`, `final_linear_video` |
+| 3072 | 123 INT8 + 15 kept | 256 | 256 (INT8) | `proj.qkv`, `proj.o`, `proj.ffn_up_gate`, `text_embedder.blocks.*`, `shared_block_modulation`, `video_head_modulation`, `time_embedding.2`, `final_linear_video` |
 | 4096 | 1 | 256 | 256 | `text_embedder.proj` |
-| 8192 | 27 INT8 + 17 kept | 256 | 256 (INT8) | `proj.ffn_down` |
+| 8192 | 27 INT8 + 17 kept | 256 | 256 (INT8) | `proj.ffn_down`, `text_embedder.blocks.*.ffn_down` |
 
 A layer with no power-of-4 divisor is **not** rotated: it falls through to the plain branch, counted
 as `plain INT8`. Measured on the reference pack: `convrot` **153**, `plain` **0** — every candidate
@@ -211,9 +215,11 @@ The pack stores, per converted layer, four objects:
 | `<layer>.comfy_quant` | `uint8` | JSON bytes | the layer stamp (§2.7) |
 | — | — | — | no zero-point, no bias inside the quantized object |
 
-The converter's own reconstruction is $\hat{W} = q \cdot s$ in `float32`, and the same expression is
-what the runtime performs before the multiply. The best approximation the pack can express is
-therefore
+The converter's own reconstruction is $\hat{W} = q \cdot s$ in `float32`. The runtime does not
+dequantize the weight before multiplying: it runs an `int8` GEMM on the stored codes and the
+row-wise quantized activation, and applies the activation row scales and the per-channel weight
+scale to the result (the weight side of that output is the same $\hat{W}$). The best approximation
+the pack can express is therefore
 
 $$\hat{W} = s \cdot \operatorname{clamp}\!\left(\operatorname{round}\!\left(\frac{W}{s}\right), -127, 127\right), \qquad \lVert W - \hat{W} \rVert_\infty \le \frac{s}{2}$$
 
@@ -252,11 +258,11 @@ the increment:
 
 $$\mu^{(n+1)}_j = \frac{\mu^{(n)}_j n + \mu_j w}{n + w}, \qquad \sigma^{2,(n+1)}_j = \frac{\sigma^{2,(n)}_j n + \sigma^2_j w}{n + w}, \qquad n \leftarrow n + w$$
 
-The scalar output statistics are accumulated with the same weighted-mean form
-(`output_sum`, `output_sq_sum`) and are **never read**: the only occurrences in the converter are the
-four accumulation sites, so they cost a little compute and contribute nothing to Card 1 or to the
-ranking. Non-finite means are dropped rather than stored: `update` takes `mean_val`, `sq_mean_val`
-and only adds them `if math.isfinite(...)`.
+The scalar output statistics (`output_sum`, `output_sq_sum`) are accumulated separately and are
+**never read**: the only occurrences in the converter are the four accumulation sites, so they cost
+a little compute and contribute nothing to Card 1 or to the ranking. Non-finite means are dropped
+rather than stored: `update` takes `mean_val`, `sq_mean_val` and only adds them `if
+math.isfinite(...)`.
 
 Two properties of this definition matter downstream:
 
@@ -317,12 +323,14 @@ shape mismatch (`mu.numel() != err.shape[1]`) instead of broadcasting, and the c
 
 ### 2.10 The HistMSE axis
 
-The static axis does not look at activations at all. For one weight tensor it
+The static axis is computed from the weight alone — it never propagates an activation through the
+layer, though a captured per-channel importance can weight the histogram. For one weight tensor it
 
-1. builds a **weighted histogram** of the weight values with `bins = 4096`, weighting each sample by
-   the layer's per-input-channel importance (DualMonitor's $\mathbb{E}[\lvert x \rvert]$ when
-   available, otherwise $\lVert W_{\cdot j} \rVert_1$ as a proxy), so that the histogram counts
-   channels the model actually uses more heavily;
+1. builds a **weighted histogram** of the weight magnitudes with `bins = 4096`, weighting each sample
+   by the layer's per-input-channel importance (DualMonitor's $\mathbb{E}[\lvert x \rvert]$ when
+   available, otherwise the column mean absolute value
+   $\frac{1}{O}\sum_o \lvert W_{o,j} \rvert$, proportional to $\lVert W_{\cdot j} \rVert_1$, as a
+   proxy), so that the histogram counts channels the model actually uses more heavily;
 2. for a candidate `amax`, quantizes each **bin centre** to the E4M3 grid at that `amax` and
    accumulates
 
@@ -386,7 +394,10 @@ layer — it caps it, and the asymmetry between the two rows above is the expone
 ### 2.12 The trajectory gate arithmetic
 
 The gate runs the production sampler (`comfy.sample.sample`) twice per seed — once on the source
-model, once on the pack — and compares the captured latents step by step:
+model, once on the pack — and compares the recorded latents step by step. The callback fires after
+each step's model evaluation and before its Euler update; record $i$ is the latent that enters step
+$i$ ($i = 0, \ldots, T-1$ for a $T$-step run), so the last record is the final step's input and the
+tensor the sampler returns is not among the records:
 
 $$\cos_i = \frac{\langle x_i^{\text{src}},\, x_i^{\text{pack}} \rangle}{\lVert x_i^{\text{src}} \rVert\, \lVert x_i^{\text{pack}} \rVert}, \qquad \Delta_{\max} = \max_{i \ge 1}\left(\cos_{i-1} - \cos_i\right)$$
 
@@ -398,11 +409,11 @@ not a mean over elements — so a value of `9.769e-03` means "0.98 % of the sour
 which is the quantity comparable across seeds and resolutions.
 
 Verdict order is fixed in code and matters: `bifurcated @step N` is tested **first**
-($\Delta_{\max} > 0.05$), then `same-image` ($\cos_T \ge 0.98$), then `drifted (different image)`.
-A seed whose final cosine is 0.99 but which crossed a discontinuity is reported as bifurcated, not as
-same-image. The gate then applies
+($\Delta_{\max} > 0.05$), then `same-image` ($\cos_{\text{final}} \ge 0.98$, the cosine of the last
+record), then `drifted (different image)`. A seed whose final cosine is 0.99 but which crossed a
+discontinuity is reported as bifurcated, not as same-image. The gate then applies
 
-$$\text{PASS} \iff \overline{\cos_T} \ge 0.95 \;\wedge\; \#\{\text{bifurcated}\} = 0$$
+$$\text{PASS} \iff \overline{\cos_{\text{final}}} \ge 0.95 \;\wedge\; \#\{\text{bifurcated}\} = 0$$
 
 and prints the verdict itself: this script owns the rule.
 
@@ -415,7 +426,7 @@ the artifact:
 |---|---|
 | A rotation matrix | The runtime rebuilds $H$ from `convrot_groupsize`; the pack carries the stamp and nothing else (§2.7). |
 | A zero-point | Both quantizers are symmetric, so the dequant is one multiply; a zero-point would have to be stored per channel and read per forward. |
-| A per-tensor `input_scale` | The ConvRot INT8 path does not quantize the activation; only the weight is quantized and the activation is rotated in the compute dtype. |
+| A per-tensor `input_scale` | The runtime is W8A8: the activation is rotated per group and then quantized to INT8 rows, so the GEMM runs on quantized inputs on both sides. The activation scale is computed at forward time and never stored — which is why the pack carries none. |
 | The text encoder | MOSS-Image's Qwen3.5-9B is a separate file, loaded by `CLIPLoader` at `CLIPType.MOSS_IMAGE`; the DiT pack holds no text weights (measured: 0 non-diffusion keys). |
 | A VAE | MOSS-Image has no embedded VAE; the latent is the artifact's output, and the gate compares latents. |
 | An orphan scale for a protected layer | Reversion deletes the scale, the stamp and the metadata entry together (§5.4); measured 153 scales for 153 INT8 layers and 0 for the 32 protected ones. |
@@ -428,12 +439,13 @@ the artifact:
 
 INT8 rounding with one scale per output channel spends its resolution on the largest magnitude in
 the row. A weight matrix whose rows carry a few large entries therefore quantizes the many small
-entries coarsely; the error is not uniform, and it is correlated with the directions the layer uses
-least. An orthonormal rotation cannot change the total error energy available to a *fixed* grid, but
-it **redistributes** the entries: a Hadamard rotation mixes each group of $g$ inputs, turning a
-heavy-tailed row into a spread-out one, so the per-channel maximum and the typical magnitude move
-closer together and the grid is used more evenly across the row. That is the whole mechanism — no
-information is created, the error is moved to where the layer's own sensitivity is lower.
+entries coarsely; the error is not uniform across the row. An orthonormal rotation preserves every
+row's Euclidean norm but **redistributes** the entries: a Hadamard rotation mixes each group of $g$
+inputs with entries $\pm 1/\sqrt{g}$, so a concentrated entry is spread over its group. Because the
+channelwise step is `amax / 127` and `amax` is the row maximum, spreading the maximum lowers the
+step — bounded below by $\lVert W_o \rVert_2 / (127\sqrt{K})$, reached only when the rotated row is
+flat with equal energy in every group — and the grid is used more evenly across the row. That is
+the whole mechanism — no information is created and the error is only redistributed.
 
 The identity of §2.3 is what makes the move free at runtime: the activation is rotated with the same
 matrix, so the product is unchanged before quantization, and the only new work is one
@@ -449,16 +461,19 @@ The redistribution is measurable on single rows. With $g = 256$ and three one-ro
 | flat 1/16 everywhere | 0.062500 | **0.062500** | 1.0000 |
 
 All three rows come out at the **same** maximum, $1/\sqrt{256}$ — a spike is spread into 256 equal
-entries, a flat row is unchanged, and the quantizer's per-row `amax` no longer depends on how
-heavy-tailed the row was. Since the step size is `amax / 127`, equalizing the maximum is exactly what
-the grid gains; the Frobenius norm is untouched (§2.3), so nothing is created, only redistributed.
+entries and a flat row is unchanged. The rotation does not lower every row's maximum, however: a
+row that already equals a row of $H$ is rotated into a single entry and its maximum rises from
+$1/\sqrt{g}$ to 1 (measured: 0.0625 → 1.0). Since the step size is `amax / 127`, what the grid gains
+for a concentrated row is that smaller maximum; the Frobenius norm is untouched (§2.3), so nothing
+is created, only redistributed.
 
 ### 3.2 Why channelwise on ConvRot layers
 
-After rotation, a row of $W_{\text{rot}}$ is a mixture of $g$ original rows' worth of information,
-and its magnitude profile is set by the **output** channel, not the input. A per-tensor scale would
-then be dominated by the single largest output channel, and every other channel would quantize with
-steps it does not need. The per-output-channel scale restores one degree of freedom per row, which
+After rotation, each entry of a row of $W_{\text{rot}}$ is a $\pm 1/\sqrt{g}$ combination of the $g$
+input-channel weights of that same output row, so the row's magnitude profile is set by its
+**output** channel. A per-tensor scale would be dominated by the single largest output channel, and
+every other row would quantize with steps it does not need. The per-output-channel scale restores
+one degree of freedom per row, which
 is exactly the degree of freedom the rotation preserved. This is why the converter's ConvRot branch
 calls `pack_channelwise` unconditionally and why `--per_channel_int8` exists only for the *plain*
 branch.
@@ -561,7 +576,7 @@ the same derivation applied to the pack gives
 | `dim` | `shared_block_modulation.weight.shape[0] // 6` | **3072** |
 | `ffn_dim` | `layers.0.proj.ffn_up_gate.weight.shape[0] // 2` | **8192** |
 | `num_heads` | `dim // 128` | **24** |
-| `head_dim` | `q_norm.weight.shape[0]` | **128** |
+| `head_dim` | not returned by the detector; the model's forward computes `dim // num_heads` | **128** |
 | `num_layers` | max index over `layers.\d+.` + 1 | **42** |
 | `text_dim` | `text_embedder.proj.weight.shape[1]` | **4096** |
 | `latent_channels` | `video_embedder.weight.shape[1]` | **128** |
@@ -621,7 +636,7 @@ The run is a single pass with four phases, and the order is load-bearing:
    missing, the run raises before loading anything — a calibration-less DualMonitor path does not
    exist.
 2. **Calibration (optional phase).** CLIP contexts are encoded and cached on CPU, the DiT is loaded
-   with hooks, the trajectory sweep runs, the moments are collected, and the DiT is freed before the
+   with hooks, the timestep sweep runs, the moments are collected, and the DiT is freed before the
    conversion pass. `md/How to quantize MOSS-Image.md` records a DualMonitor coverage of **185**
    layers on its reference checkpoint.
 3. **Conversion pass.** One loop over every tensor: non-diffusion → copy; fp32 candidate → copy;
@@ -667,12 +682,22 @@ Four details are worth stating because they are where a re-implementation diverg
 
 ### 5.4 Reversion
 
+The function (its trailing reporting print is omitted):
+
 ```python
-def _revert_to_original(rk, cscore, label):
+def _revert_to_original(rk: str, cscore: float, label: str) -> None:
+    nonlocal converted_count
+    mk = rk[: -len(".weight")]
     new_state_dict[rk] = state_dict[rk]                 # source tensor, exact bytes
-    del new_state_dict[f"{mk}.weight_scale"]            # no orphan scale
-    del new_state_dict[f"{mk}.comfy_quant"]             # no orphan stamp
-    del quant_meta_layers[_meta_base_key(mk)]           # no orphan metadata entry
+    scale_key = f"{mk}.weight_scale"
+    quant_key = f"{mk}.comfy_quant"
+    if scale_key in new_state_dict:
+        del new_state_dict[scale_key]                  # no orphan scale
+    if quant_key in new_state_dict:
+        del new_state_dict[quant_key]                  # no orphan stamp
+    meta_bk = _meta_base_key(mk)
+    if meta_bk in quant_meta_layers:
+        del quant_meta_layers[meta_bk]                 # no orphan metadata entry
     bias_corr_pending.pop(mk, None)                     # no bias delta for a float layer
     converted_count -= 1
 ```
@@ -713,7 +738,7 @@ read at `CLIPType.MOSS_IMAGE`. The contract in code:
   imports `torchaudio` at module scope and a CUDA-mismatched build aborts before any CLIP load. The
   stub is process-local and never touches the ComfyUI tree.
 
-### 6.2 Trajectory and timestep weighting
+### 6.2 Timestep sweep and weighting
 
 The sweep is deliberately small and deterministic:
 
@@ -726,12 +751,13 @@ The sweep is deliberately small and deterministic:
 | Timestep | $t = \text{step} / \text{steps}_{\max}$ |
 | Moment weight | $w = 1 - t$ |
 
-The weight is the whole point of the sweep: at step 0 ($t = 0$) the sample is pure noise and the
-activations carry no image structure; at the last step ($t \to 1$) the weight $\to 0$, because the
-final steps of this sampler run at a very small effective noise level. Weighting by $(1-t)$
-concentrates the moments on the middle-to-late portion of the trajectory, where the layer inputs are
-the ones the layer will see during a real render. Because the weight enters the running mean as its
-increment, a sample contributes in proportion to its own $(1-t)$, not equally across steps.
+The weight is the whole point of the sweep: the code sets $w = 1 - t$ and its comment states the
+intent as `t→0 (image side) gets weight→1`, so the low-$t$ end of the sweep receives the largest
+weight and the last step ($t \to 1$) the smallest ($w \to 1/\text{steps}$). Because the weight
+enters the running mean as its increment, a sample contributes in proportion to its own $(1-t)$,
+not equally across steps. The loop does not advance a sampler state: for each sample one latent is
+drawn from the generator seeded with the per-sample seed and passed to the model at every $t$ of
+the sweep.
 
 ### 6.3 The EMA forms
 
@@ -916,16 +942,17 @@ plain all-INT8 pack. §12 states how to pick it.
 | Text encoder | `--clip_path`, required: Qwen3.5-9B loaded on **CPU**, encoded, unloaded before any DiT |
 | Latent | `[1, 128, H/16, W/16]` — the model's own latent format |
 | Seeds | `--seeds`, default the 25-value list `42,137,849,2024,7391,18429,53082,149206,382715,826401,1938502,4710928,8391642,15820493,36192847,71058294,128491703,285039184,491730285,762019483,938174026,1409285713,2683910547,3851729406,4195820371` |
-| Capture | a sampler callback records `x` and `x0` per step, on CPU, in `float32` |
+| Capture | a sampler callback records, per step, the input latent `x` and the predicted `x0` — it fires after that step's model evaluation and before its Euler update, so record *i* is the input of step *i* (on CPU, in `float32`) |
 
 The two models are run one after the other with the FP16 model unloaded before the pack is loaded,
 so the comparison never holds two DiTs at once. Both arms use the **same** latent tensor
 (`make_empty_latent` on the source model) and the **same** per-seed noise
-(`comfy_sample.prepare_noise`), so a seed difference is the only difference.
+(`comfy_sample.prepare_noise`), so the pack is the only difference.
 
 ### 9.2 Metrics
 
-- **final cosine** — cosine between the last captured `x` of each arm.
+- **final cosine** — cosine between the last recorded `x` of each arm: the input latent of the final
+  step (§2.12), not the tensor the sampler returns.
 - **final MSE** — the **normalized** squared error of §2.12, comparable across seeds.
 - **max step drop** — the largest single-step decrease of the per-step cosine, and the step index
   where it happened.
@@ -960,10 +987,12 @@ with `n` the number of seeds actually run, and the same boolean is stored in the
   also correlate highly. Picture judgement is made by decoding and looking, never from this table.
 - **It does not separate the error sources.** The pack carries both the ConvRot INT8 rounding of 153
   layers and the `bfloat16` exactness of 32 protected layers; the gate measures their **sum**.
-- **It does not test the runtime.** The gate loads the pack through `comfy.sd.load_diffusion_model`,
-  which is the stock ComfyUI path, so it does exercise the real dequant and the real ConvRot
-  activation rotation. A pack that loads here but fails in a node graph would be a graph problem, not
-  a pack problem.
+- **It loads through `comfy.sd.load_diffusion_model`.** Before loading, the script calls its own
+  `apply_int8_patches()`; that helper only extends `sys.path` and imports `comfy.ops` and
+  `benchmark/int8/comfy_quant_int8` (`apply_comfy_quant_int8_patches` is imported but not called in
+  the script), so the INT8 arm runs on ComfyUI's own handling of the pack's `int8_tensorwise`
+  stamp. A pack that loads here but fails in a node graph would be a graph problem, not a pack
+  problem.
 
 ---
 
@@ -1159,7 +1188,7 @@ $$e_{\text{dm}}(l) = \frac{\lVert (W-\hat{W})\sqrt{\mathbb{E}[x^2]} \rVert_F}{\l
 
 $$r(x) = \frac{\#\{x'<x\} + \tfrac{1}{2}\#\{x'=x\} + \tfrac{1}{2}}{|\mathcal{P}|}, \qquad w_\bullet \propto \frac{\operatorname{IQR}(r_\bullet)}{\operatorname{median}(r_\bullet)}, \qquad C(l) = r_{\text{dm}}^{w_{\text{dm}}}\, r_{\text{hist}}^{w_{\text{hist}}}$$
 
-$$\cos_i = \frac{\langle x_i^{\text{src}}, x_i^{\text{pack}}\rangle}{\lVert x_i^{\text{src}}\rVert\,\lVert x_i^{\text{pack}}\rVert}, \qquad \mathrm{MSE}_i = \frac{\lVert x_i^{\text{src}} - x_i^{\text{pack}}\rVert_2^2}{\lVert x_i^{\text{src}}\rVert_2^2}, \qquad \text{PASS} \iff \overline{\cos_T} \ge 0.95 \wedge \#\{\text{bifurcated}\} = 0$$
+$$\cos_i = \frac{\langle x_i^{\text{src}}, x_i^{\text{pack}}\rangle}{\lVert x_i^{\text{src}}\rVert\,\lVert x_i^{\text{pack}}\rVert}, \qquad \mathrm{MSE}_i = \frac{\lVert x_i^{\text{src}} - x_i^{\text{pack}}\rVert_2^2}{\lVert x_i^{\text{src}}\rVert_2^2}, \qquad \text{PASS} \iff \overline{\cos_{\text{final}}} \ge 0.95 \wedge \#\{\text{bifurcated}\} = 0$$
 
 | Function / argument | Role |
 |---|---|
@@ -1169,7 +1198,7 @@ $$\cos_i = \frac{\langle x_i^{\text{src}}, x_i^{\text{pack}}\rangle}{\lVert x_i^
 | `convrot_group_size_for_features(n, preferred)` | the power-of-4 divisor rule (§2.4) |
 | `rotate_weight(w, H, gs)` / `rotate_weight_conv2d(w, H, gs)` | offline rotation of a 2-D / 4-D weight |
 | `pack_tensorwise(w)` / `pack_channelwise(w)` | the two INT8 quantizers (§2.5) |
-| `run_card1_calib(...)` | CLIP encode → DiT hooks → trajectory sweep → moments (per-sample seeds `42 + i`, weight $1 - t$) |
+| `run_card1_calib(...)` | CLIP encode → DiT hooks → timestep sweep → moments (per-sample seeds `42 + i`, weight $1 - t$) |
 | `DualMonitor.update(...)` | the per-channel moments and their EMA (§6.3) |
 | `compute_int8_bias_delta(w_fp, w_dq, mu)` | Card 1 delta, 2-D and 4-D forms |
 | `_pool_midranks` / `_true_median` / `_iqr` / `_derive_dm_hist_weights` / `_composite_dm_hist` | the ranking machinery (§2.11, §8) |
