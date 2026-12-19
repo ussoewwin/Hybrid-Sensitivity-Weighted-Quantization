@@ -1,7 +1,7 @@
 # HSWQ ConvRot INT8 (MOSS-Image, v1.1 Reverse) — Technical Guide
 
-**Document version:** 1.1
-**Date:** 2026-12-18
+**Document version:** 1.2
+**Date:** 2026-12-19 (first published 2026-12-18)
 **Scope:** the MOSS-Image HSWQ ConvRot INT8 v1.1 trajectory-impact reverse pipeline, as implemented by:
 
 | Stage | Script / Module | Output |
@@ -35,15 +35,15 @@ sensitive) layers** from ConvRot INT8 to their original `bf16`/`fp16` dtype — 
 tensors of the base checkpoint, with their quantized scale, stamp and metadata entry removed. The
 ranking is measured, not assumed: `moss/diag_impact.py` replaces one layer at a time with its true
 ConvRot INT8 reconstruction in the original basis (`dequant(INT8(W H^T)) H`), runs the production
-sampler (`comfy.sample.sample`) against the unmodified base at the same seed and sampling settings
-as the acceptance gate, and scores the mean relative MSE of every recorded per-step latent. A layer
+sampler (`comfy.sample.sample`) on the unmodified base at the gate's steps, resolution, cfg, sampler
+and scheduler, and scores the mean relative MSE of every recorded per-step latent. A layer
 whose quantization error propagates through the network and the sampling trajectory receives a high
 impact; ascending impact is the safest order to quantize, descending impact is the order the
 reverse protection reverts in. The same protection is available as a one-pass converter form
 (`moss/hswq_convrot_int8_moss_v1.1.py --impact <impact.json> --keep_sensitive K`), and
 `--keep_sensitive 0` writes the complete all-INT8 pack the reverse builder reads. The output has
 the same ConvRot INT8 layout as v1.0 — protected layers in their original dtype, the rest
-`int8_tensorwise` with the ConvRot stamp — and no W4A8 pack is built.
+`int8_tensorwise` with the ConvRot stamp.
 
 ---
 
@@ -53,12 +53,12 @@ the same ConvRot INT8 layout as v1.0 — protected layers in their original dtyp
 
 | Term | Definition / Meaning |
 |---|---|
-| **candidate layer** | A tensor that satisfies the converter's four tests: the key lies under the detected prefix, ends with `.weight`, has `ndim ∈ {2,4}`, and its dtype is `float16` or `bfloat16`. Measured on the reference artifact: **185** (185 two-dimensional, 0 four-dimensional). |
-| **diag target** | A module the impact tool probes: its `weight` is a tensor with `ndim == 2` and `convrot_group_size_for_features(int(weight.shape[1]), groupsize)` returns a group size. `--artifact`, `--protect_list` and `--limit` can narrow the list. On the checkpoints measured so far every candidate is a 2-D Linear, so the two definitions describe the same 185 modules. |
+| **candidate layer** | A tensor that satisfies the converter's four tests: the key lies under the detected prefix, ends with `.weight`, has `ndim ∈ {2,4}`, and its dtype is `float16` or `bfloat16`. A `float32` `.weight` is never a candidate (the converter keeps it in `float32`). Measured on the reference artifact: **185** (185 two-dimensional, 0 four-dimensional). |
+| **diag target** | A module the impact tool probes: its `weight` is a tensor with `ndim == 2` and `convrot_group_size_for_features(int(weight.shape[1]), groupsize)` returns a group size. `--artifact`, `--protect_list` and `--limit` can narrow the list. On the reference checkpoint every candidate is a 2-D Linear with a valid group, so the two definitions describe the same 185 modules. |
 | **ConvRot** | The pair $W_{\text{rot}} = W H^\top$ applied offline and $x' = xH$ applied online, per group of `in_features`; stamped per layer as `convrot: true` with `convrot_groupsize`. |
 | **group size $g$** | The power-of-4 divisor of `in_features` chosen by `convrot_group_size_for_features`; the rotation never mixes channels across a group boundary. Measured distribution on the reference pack: **152** layers at 256 and **1** at 64. |
-| **probe reconstruction** $W_q$ | The layer's effective ConvRot INT8 weight in the original basis: $W_q = \operatorname{dequant}(\operatorname{INT8}(W H^\top))\,H$ (§2.3). It is the tensor the impact tool injects into one layer of the base. |
-| **impact** $I(l)$ | Per-layer score: the mean, over the recorded sampler steps, of the relative MSE between the base trajectory and the trajectory with layer $l$ alone replaced by $W_q$ (§2.6). Ascending = safest, descending = most sensitive. |
+| **probe reconstruction** $W_q$ | The layer's effective ConvRot INT8 weight in the original basis: $W_q = \operatorname{dequant}(\operatorname{INT8}(W H_g^\top))\,H_g$ (§2.3). It is the tensor the impact tool injects into one layer of the base. |
+| **impact** $I(l)$ | Per-layer score: the mean, over the records of the trajectory (§2.6), of the relative MSE between the base trajectory and the trajectory with layer $l$ alone replaced by $W_q$. Ascending = safest, descending = most sensitive. |
 | **K** | The number of highest-impact layers reverted to their source dtype: `--keep_sensitive K` on the v1.1 converter, or the positional `k` of `gen_reverse_int8.py`. A per-checkpoint search value, not a method constant. |
 | **reverted / protected layer** | A candidate whose `.weight` is the source tensor after the reverse step; its `.weight_scale`, `.comfy_quant` and `_quantization_metadata.layers` entry are absent. |
 | **reverse** | Building the hybrid from the complete all-INT8 pack by moving the K highest-impact layers back to their original dtype (§6), as opposed to re-quantizing from the base. |
@@ -73,43 +73,76 @@ seed
 
 $$h_4 = \begin{bmatrix} 1 & 1 & 1 & -1 \\ 1 & 1 & -1 & 1 \\ 1 & -1 & 1 & 1 \\ -1 & 1 & 1 & 1 \end{bmatrix}, \qquad H_{4^k} = \underbrace{h_4 \otimes \cdots \otimes h_4}_{k}, \qquad H \leftarrow \frac{H}{\sqrt{n}}$$
 
-with three properties enforced in code:
+with four properties enforced in code:
 
-- **Order must be a power of 4.** Both copies of `build_hadamard` reject `size < 4`, non-powers-of-two, and any size whose base-4 logarithm is not integral (`math.log(size, 4) % 1 != 0`). Order 8, 32 and 512 are therefore rejected even though they are powers of two.
-- **Built in `float32`, before any cast.** The matrix is constructed and normalized in `float32`;
-  because every entry is exactly $\pm 1/\sqrt{n} = \pm 2^{-k}$, the cast is **lossless** for every
-  accepted order. Measured in `float64` on the `diag_impact.build_hadamard` copy at
-  $n \in \{4,16,64,256\}$: $\|H-H^\top\|_\infty = 0$, $\|HH^\top - I\|_\infty = 0$ and
-  $\|H^2 - I\|_\infty = 0$ — **0.0** on all three at every order.
+- **Order must be a power of 4.** Both copies reject `size < 4`, non-powers-of-two, and any size
+  whose base-4 logarithm is not integral (`math.log(size, 4) % 1 != 0`) with
+  `Regular Hadamard size must be a power of 4, got <size>`. Measured on the `diag_impact.py` copy:
+  sizes 0, 2, 8, 32, 100 and 512 all raise it; 4, 16, 64 and 256 are accepted.
+- **Every entry is exactly $\pm 2^{-k}$.** The matrix is built as a Kronecker power of $\pm 1$
+  entries and divided once by $\sqrt{n} = 2^k$. Measured on the `diag_impact.py` copy at
+  $n \in \{4,16,64,256\}$, built in `float16`, `bfloat16`, `float32` and `float64`: the set of
+  absolute values of $H$ is the single number $2^{-k}$ (0.5, 0.25, 0.125, 0.0625) in every dtype,
+  so the matrix is exact in whichever dtype a builder or the runtime uses. In `float64` the three
+  identities hold exactly at every order: $\|H-H^\top\|_\infty = 0$, $\|HH^\top - I\|_\infty = 0$ and
+  $\|H^2 - I\|_\infty = 0$.
+- **The three builders produce the same matrix.** `diag_impact.build_hadamard`, the converter's
+  `build_hadamard` and `comfy_kitchen`'s `_build_hadamard` use the same seed, the same recursion
+  and the same normalization. Measured in `float32` at $n \in \{4,16,64,256\}$: the converter's
+  matrix is bit-identical to the `diag_impact.py` matrix and to the `comfy_kitchen` matrix
+  (`torch.equal` true at every order). The identity of §2.3 is exact only under that agreement, so
+  the matrix is a contract, not an implementation detail.
 - **Cache.** The converter's `build_hadamard` caches per `(size, str(device), dtype)` in
-  `_HADAMARD_CACHE` (process-local, never written to disk); `diag_impact.build_hadamard` computes per
-  call and keeps no cache. The pack stores no rotation matrix, only the stamp.
-
-The same `h4` seed, the same Kronecker recursion and the same `1/sqrt(n)` normalization are what
-`comfy_kitchen`'s ConvRot path assumes. The identity of §2.3 is exact only under that agreement, so
-the matrix is a contract, not an implementation detail.
+  `_HADAMARD_CACHE` (process-local, never written to disk; measured: a second call at the same
+  size returns the same tensor object). `diag_impact.build_hadamard` computes per call and keeps no
+  cache (measured: two calls return two tensor objects, and the module has no cache attribute).
+  The pack stores no rotation matrix, only the stamp.
 
 ### 2.3 The rotation identity and the effective weight injected by the probe
 
-The offline rotation is $W_{\text{rot}} = W H^\top$ (group-wise). The probe quantizes $W_{\text{rot}}$
-with the per-out-channel INT8 quantizer (§2.5) and dequantizes it:
-$dq_{\text{rot}} = q \cdot s \approx W H^\top$. Because $H$ is orthonormal and symmetric
-($H^\top = H$, $H^2 = I$), the **effective weight in the original basis** is
+The offline rotation is $W_{\text{rot}} = W H_g^\top$, group-wise: with $g$ the group size and $K$ the
+input width, $H_g = \operatorname{diag}(H,\dots,H)$ is the block-diagonal matrix of $K/g$ copies of
+$H$. The probe quantizes $W_{\text{rot}}$ with the per-out-channel INT8 quantizer (§2.5) and
+dequantizes it: $dq_{\text{rot}} = q \cdot s \approx W H_g^\top$. Because each block is orthonormal
+and symmetric ($H^\top = H$, $H^2 = I$), the same holds blockwise for $H_g$, and the **effective
+weight in the original basis** is
 
-$$W_q = dq_{\text{rot}}\, H \;\approx\; W H^\top H = W, \qquad \varepsilon = W_q - W .$$
+$$W_q = dq_{\text{rot}}\, H_g \;=\; \big(W H_g^\top + E\big) H_g \;=\; W + E H_g, \qquad E = dq_{\text{rot}} - W_{\text{rot}}, \qquad \varepsilon = W_q - W = E H_g .$$
 
-**Why $W_q$ is the weight the shipped pack applies.** The rotated pack stores $W_{\text{rot}}$ and the
-runtime rotates the activation online, computing $x' = x H$ and $y = x'\,dq_{\text{rot}}^\top$:
+**Why $W_q$ is the weight the shipped pack applies.** The rotated pack stores the codes $q$ and
+scales $s$ of $dq_{\text{rot}}$, and the runtime rotates the activation online, computing $x' = x H_g$
+and multiplying by $dq_{\text{rot}}^\top$:
 
-$$y = (xH)\,dq_{\text{rot}}^\top = x\,\underbrace{H\,dq_{\text{rot}}^\top}_{=\,(dq_{\text{rot}} H^\top)^\top} = x\,\underbrace{(dq_{\text{rot}} H)^\top}_{W_q^\top} = x\,W_q^\top$$
+$$y = (xH_g)\,dq_{\text{rot}}^\top = x\,\underbrace{H_g\,dq_{\text{rot}}^\top}_{=\,(dq_{\text{rot}} H_g^\top)^\top} = x\,\big(dq_{\text{rot}} H_g\big)^\top = x\,W_q^\top$$
 
-using $H^\top = H$. Injecting $W_q$ into the plain (unrotated) FP16 module therefore reproduces
-exactly the linear map the rotated pack computes, up to the INT8 reconstruction error — and
-$\varepsilon = W_q - W$ is that layer's true ConvRot INT8 error. The probe keeps the **un-rotation**:
-without it the injected tensor would be $dq_{\text{rot}}$ (a different basis). Measured on a random
-$64 \times 512$ float32 weight with group size 256 (seed 1234): $\cos(W_q, W) = \mathbf{0.999974}$
-with the un-rotation, and $\cos(dq_{\text{rot}}, W) = \mathbf{0.068345}$ without it — the unrotated
-comparison measures basis mismatch, not quantization.
+using $H_g^\top = H_g$. Injecting $W_q$ into the plain (unrotated) float module therefore reproduces
+the **weight side** of the linear map the rotated layer computes, and $\varepsilon = W_q - W$ is
+that layer's ConvRot INT8 weight error. The probe keeps the **un-rotation**: without it the injected
+tensor would be $dq_{\text{rot}}$, a weight expressed in the rotated basis. Measured on a random
+$64 \times 512$ `float32` weight with group size 256 (seed 1234, cosines evaluated in `float64`):
+$\cos(W_q, W) = \mathbf{0.999972}$ with the un-rotation and
+$\cos(dq_{\text{rot}}, W) = \mathbf{0.064229}$ without it — the unrotated comparison measures basis
+mismatch, not quantization.
+
+**What the identity does not cover.** The runtime also quantizes the activation (§8.2): its output
+for the layer is $\operatorname{diag}(s_x)\,Q(xH_g)\,dq_{\text{rot}}^\top + b$, where $Q$ is a
+row-wise INT8 quantization of the rotated activation and $s_x$ the matching row scales. That equals
+$x\,W_q^\top + b$ only when $Q$ leaves $xH_g$ unchanged. The probe therefore measures how the
+**weight** error $\varepsilon$ propagates; the activation-quantization error, which the runtime adds
+at every INT8 layer of the pack, is outside the measurement (§2.9).
+
+The size of the two terms was compared on synthetic data (random $64\times K$ weight, random
+$7\times K$ activation, `float32`, the eager row-wise quantizer of `comfy_kitchen`):
+
+| $K$ | $\lVert xW_q^\top - xW^\top\rVert / \lVert xW^\top\rVert$ (weight error) | $\lVert \text{runtime} - xW_q^\top\rVert / \lVert xW_q^\top\rVert$ (activation quantization) | $\lVert \text{runtime} - xW^\top\rVert / \lVert xW^\top\rVert$ (both) |
+|---|---|---|---|
+| 256 | 6.8e-03 | 6.7e-03 | 9.3e-03 |
+| 768 | 7.8e-03 | 7.2e-03 | 1.03e-02 |
+| 3072 | 8.8e-03 | 8.9e-03 | 1.25e-02 |
+
+On this input the activation quantization contributes as much as the weight quantization. The
+ratio on the real layers was not measured here; the table states the scope of the probe, not a
+property of the checkpoint.
 
 `convrot_int8_quant_error(w, group_size)` implements the whole path: `build_hadamard(gs)` →
 `rotate_weight(w.float(), h, gs)` → `quantize_int8_channelwise(w_rot)` →
@@ -118,15 +151,25 @@ comparison measures basis mismatch, not quantization.
 when `w.ndim != 2` or when no group size divides `in_features`.
 
 **What the injection casts.** In the probe loop the module's `weight.data` is overwritten by
-`qerr.to(w0.dtype)` — the reconstructed tensor is cast back to the module's storage dtype
-(`bfloat16` / `float16`) before the forward, and the original `w0` is restored in a `finally` block.
-The difference measured is therefore the difference between the base's own dtype and the dtype the
-pack would actually load at.
+`qerr.to(w0.dtype)`: the reconstructed weight is rounded to the module's storage dtype
+(`bfloat16` or `float16`) before the forward, and the original `w0` is restored in a `finally`
+block. The base holds its weights in that dtype too, so the error actually injected is
+$\operatorname{round}(W_q) - W$, where the rounding changes an entry by at most
+$2^{-8}\lvert W_q \rvert$ for `bfloat16` (round-to-nearest-even with 8 significant bits; measured
+maximum 3.891e-03) and $2^{-11}\lvert W_q \rvert$ for `float16` (measured maximum 4.880e-04).
+Measured on the same $64\times512$ weight:
+$\max\lvert\operatorname{round}(W_q)-W_q\rvert = 1.48\text{e-}02$ against
+$\max\lvert W_q-W\rvert = 4.04\text{e-}02$.
 
-Measured identity at the rotation step: with the converter's rotation math in `float64` at $K=256$
-(one group) and $K=768$ (three groups), random $64\times K$ weights against random $7\times K$
-activations, the relative difference of the rotated-basis product $(xH)(W H^\top)^\top$ to
-$x W^\top$ is **9.4e-16** (K=256) and **1.1e-15** (K=768).
+Measured with the real functions (`diag_impact.rotate_weight`, `quantize_int8_channelwise` and the
+un-rotation of `_unrotate`) on random $64\times K$ weights and $7\times K$ activations (seed 1234).
+Without quantization, the relative difference between the rotated-basis product
+$(xH_g)(W H_g^\top)^\top$ and $xW^\top$ is **1.0e-15** ($K=256$), **1.5e-15** ($K=768$) and
+**2.3e-15** ($K=3072$) in `float64`, and 3.9e-07 / 4.7e-07 / 6.3e-07 in `float32`. With
+quantization, the relative difference between $(xH_g)\,dq_{\text{rot}}^\top$ and $x\,W_q^\top$ —
+the identity of this section — is **7.8e-16**, **1.2e-15** and **2.7e-15** in `float64`, and
+4.1e-07 / 4.4e-07 / 6.3e-07 in `float32`. $\lVert W_{\text{rot}}\rVert_F/\lVert W\rVert_F = 1.000000000000$
+at all three widths in `float64`.
 
 ### 2.4 Group size: the power-of-4 divisor rule
 
@@ -142,25 +185,42 @@ def convrot_group_size_for_features(n, preferred=256):
     return None
 ```
 
-The rule returns the **largest power of 4 not greater than `preferred` that divides `in_features`**,
-or `None` when `in_features < 4` or no such divisor exists. The loop walks $256 \to 64 \to 16 \to 4$
-and stops at the first divisor. Measured on the reference pack, the prediction and the stamp agree on
-**all 153** INT8 layers (0 mismatches):
+The loop tests `preferred`, then `preferred // 4`, `preferred // 16`, … while the value is ≥ 4, and
+returns the first one that is a power of 4 and divides `in_features`; otherwise `None`. With the
+default `--groupsize 256` it walks $256 \to 64 \to 16 \to 4$ and therefore returns the **largest
+power of 4 not greater than 256 that divides `in_features`**. Measured on both copies (identical
+results):
 
-| `in_features` $K$ | Layers | Predicted $g$ | Stamped $g$ | Which tensors |
+| `in_features` | `preferred` | Result |
+|---|---|---|
+| 128 | 256 | 64 |
+| 256, 768, 3072, 4096, 8192 | 256 | 256 |
+| 4, 100, 1000 | 256 | 4 |
+| 3, 6 | 256 | `None` |
+| 3072 | 1024 | 1024 |
+| 3072 | 64 | 64 |
+| 3072 | 512 or 100 | `None` |
+
+The rule coincides with "the largest power of 4 ≤ `preferred` that divides `in_features`" only when
+`preferred` is itself a power of 4: with `preferred = 512` every tested value (512, 128, 32, 8)
+fails the power-of-4 test and the function returns `None` even for a width that 256 divides.
+
+On the reference pack the prediction and the stamp agree on **all 153** INT8 layers (0 mismatches).
+Counting the 185 candidates of §4.5 by input width:
+
+| `in_features` $K$ | Candidates | In the reference pack | Predicted and stamped $g$ | Tensors |
 |---|---|---|---|---|
-| 128 | 1 | 64 | 64 | `video_embedder` — 128 is not divisible by 256, but is by 64 |
-| 256 | 1 | 256 | 256 | `time_embedding.0` |
-| 3072 | 123 INT8 + 15 kept | 256 | 256 (INT8) | `proj.qkv`, `proj.o`, `text_embedder.*`, `time_embedding.2`, `final_linear_video` |
-| 4096 | 1 | 256 | 256 | `text_embedder.proj` |
-| 8192 | 27 INT8 + 17 kept | 256 | 256 (INT8) | `proj.ffn_down` |
+| 128 | 1 | 1 INT8 | 64 | `video_embedder` (128 is not divisible by 256, but is by 64) |
+| 256 | 1 | 1 INT8 | 256 | `time_embedding.0` |
+| 3072 | 138 | 123 INT8 + 15 kept | 256 | `layers.N.proj.{qkv,o,ffn_up_gate}`, `shared_block_modulation`, `video_head_modulation`, `text_embedder.blocks.{0,1}.{qkv,proj,ffn_up,ffn_gate}`, `time_embedding.2`, `final_linear_video` |
+| 4096 | 1 | 1 INT8 | 256 | `text_embedder.proj` |
+| 8192 | 44 | 27 INT8 + 17 kept | 256 | `layers.N.proj.ffn_down` (42), `text_embedder.blocks.{0,1}.ffn_down` (2) |
 
-A layer with no power-of-4 divisor is not rotated: in the converter it falls through to the plain
-`tensorwise` branch (`plain_int8_count`), and in `diag_impact.py` it never enters the target map
-(`mods`), so it receives no impact. Measured on the reference pack: `convrot` **153**, `plain`
-**0** — every candidate on this checkpoint has a valid group. The plain branch exists because a
-model with, say, a `in_features = 1000` head would otherwise fail the conversion instead of
-degrading to tensorwise INT8.
+A width with no power-of-4 divisor at all (measured: 3, 6) is not rotated: in the converter it falls
+through to the plain branch (`plain_int8_count`), and in `diag_impact.py` it never enters the target
+map (`mods`), so it receives no impact. Measured on the reference pack: `convrot` **153**, `plain`
+**0** — every candidate on this checkpoint has a valid group. The plain branch exists so that such a
+width is packed as INT8 without rotation instead of failing the conversion.
 
 ### 2.5 The probe quantizer: per-out-channel INT8
 
@@ -169,13 +229,38 @@ degrading to tensorwise INT8.
 $$\text{amax}_o = \max\!\left(\max_k |W_{\text{rot},o,k}|,\,10^{-6}\right), \quad s_o = \frac{\text{amax}_o}{127}, \quad q_o = \operatorname{clamp}\!\left(\operatorname{round}\!\left(\frac{W_{\text{rot},o}}{s_o}\right), -127, 127\right), \quad dq_{\text{rot}} = q\cdot s$$
 
 with the reduction over every non-output axis (`tuple(range(1, w.dim()))`), giving scale shape
-`[O, 1]` for a 2-D weight. Clamp **after** rounding: because $|W_{\text{rot},o,k}| \le \text{amax}_o$,
-$|W/s| \le 127$ for every entry, and the post-round clamp is a safety net. The converter's
-`pack_channelwise` puts an explicit `torch.clamp(w, -amax_view, amax_view)` before the divide; the
-two formulas agree to the code: measured over four random shapes (64×512, 128×256, 256×256,
-32×1024) `quantize_int8_channelwise` and `pack_channelwise` produce **identical int8 codes and
-identical scales** (max code difference **0** and `torch.equal(scale)` true on all four). The probe
-therefore measures the quantizer the pack ships.
+`[O, 1]` for a 2-D weight. The clamp sits **after** rounding. In exact arithmetic
+$|W_{\text{rot},o,k}| \le \text{amax}_o$ gives $|W_{\text{rot},o,k}|/s_o \le 127$; in `float32` the
+division evaluates to **127.000007629** at the maximum (measured on six random heavy-tailed shapes
+from 32×1024 to 64×8192), which rounds to the code 127, so the clamp changes no code. The converter's
+`pack_channelwise` instead puts an explicit `torch.clamp(w, -amax_view, amax_view)` before the
+divide; the two agree: measured over four random shapes (64×512, 128×256, 256×256, 32×1024),
+`quantize_int8_channelwise` and `pack_channelwise` produce **identical int8 codes and identical
+scales** (maximum code difference **0**, `torch.equal(scale)` true on all four). The probe therefore
+quantizes with the quantizer the pack ships.
+
+**Size of the error.** Rounding to the nearest code puts every entry of the rotated-basis error
+$E = dq_{\text{rot}} - W_{\text{rot}}$ within half a step of its row:
+
+$$|E_{o,k}| \le \tfrac{s_o}{2} = \frac{\text{amax}_o}{254}, \qquad \|E\|_F \;\le\; \tfrac12\sqrt{K \sum_o s_o^2}$$
+
+Measured on the same six shapes, $\max_{o,k}\big(|E_{o,k}| - s_o/2\big)$ is negative on every shape
+(−1.23e-06, −1.65e-06, −5.25e-07, −2.28e-06, −3.54e-07, −1.08e-07). Because $H_g$ is orthogonal,
+$\|\varepsilon\|_F = \|E H_g\|_F = \|E\|_F$: the un-rotation carries the error back to the original
+basis without changing its size (measured in `float64` at $64\times K$: both norms are 0.878937720
+at $K=256$, 1.689212431 at $K=768$ and 3.774083957 at $K=3072$).
+
+The rotation acts through the step sizes, which follow the row maxima of $W_{\text{rot}}$. Rotation
+preserves each row's norm, $\|W_{\text{rot},o}\|_2 = \|W_o\|_2$, and a row's maximum is never below
+its RMS value, so the step of row $o$ cannot fall below $\|W_o\|_2 / (127\sqrt{K})$ however evenly
+the rotation spreads the row; that bound is reached only when every group of the rotated row is
+flat and carries the same energy. What the rotation does to a concentrated row follows from the
+entries of $H$, all $\pm 1/\sqrt{g}$: an entry $a$ standing alone in one group of an otherwise zero
+row is spread over the whole of that group and becomes $a/\sqrt{g}$ everywhere in it, so the row's
+maximum drops from $|a|$ to $|a|/\sqrt{g}$ and its step with it (measured with `rotate_weight` at
+$g = 256$: maximum 1.0 → 0.0625, norm 1.0 → 1.0). The rotation does not lower every row's maximum,
+however: a row that already equals a row of $H$ is rotated into a single entry and its maximum rises
+from $1/\sqrt{g}$ to 1 (measured: 0.0625 → 1.0).
 
 The probe is Linear-only: `convrot_int8_quant_error` returns `None` for `w.ndim != 2` (after the
 group check), so a 4-D weight — none exists on this family (§4.4) — could not be probed. The
@@ -185,16 +270,29 @@ the target set.
 
 ### 2.6 The impact metric
 
-For seed $s$, let $x_t^{\text{ref}}$ be the latent the sampler callback records at step $t$ on the
-unmodified base, and $x_t^{(l)}$ the latent at the same step with layer $l$ alone replaced by
-$W_q$. With $T$ recorded steps (the callback fires once per sampler step):
+**What a record is.** `comfy.k_diffusion.sampling.sample_euler` calls the callback once per step
+$i$, after the model evaluation of that step and before its Euler update, passing the latent that
+was the *input* of that evaluation. With `--steps T` the callback therefore fires $T$ times and the
+recorded list is
 
-$$\mathrm{relMSE}(a, b) = \frac{\sum (a - b)^2}{\sum b^2}, \qquad \mathrm{imp}(l; s) = \frac{1}{T}\sum_{t=1}^{T} \mathrm{relMSE}\!\left(x_t^{(l)},\, x_t^{\text{ref}}\right), \qquad I(l) = \frac{1}{|S|}\sum_{s\in S} \mathrm{imp}(l; s)$$
+$$r_0 = x_{\text{init}}, \qquad r_i = \Phi_{i-1}(r_{i-1}) \quad (1 \le i \le T-1),$$
+
+where $x_{\text{init}}$ is the starting latent after the model's noise scaling and $\Phi_{i-1}$ is
+the Euler update of step $i-1$. Record $i$ is thus the input of step $i$ and the output of step
+$i-1$. The output of the last step — the tensor the sampler returns — is not among the records.
+
+For seed $s$, let $r_t^{\text{ref}}$ be record $t$ on the unmodified base and $r_t^{(l)}$ the same
+record with layer $l$ alone replaced by $W_q$:
+
+$$\mathrm{relMSE}(a, b) = \frac{\sum (a - b)^2}{\sum b^2}, \qquad \mathrm{imp}(l; s) = \frac{1}{T}\sum_{t=0}^{T-1} \mathrm{relMSE}\!\left(r_t^{(l)},\, r_t^{\text{ref}}\right), \qquad I(l) = \frac{1}{|S|}\sum_{s\in S} \mathrm{imp}(l; s)$$
 
 The code's `rel_mse(a, b)` reshapes each tensor to `(batch, -1)`, sums $(a-b)^2$ and divides by
-$\sum b^2$ — the same normalized-latent form the gate's final MSE uses (§9), applied to **every**
-recorded step and averaged, not to the final step alone. The mean over a seed list is the stored
-`impacts[l]`; with the default `--seed 42`, $|S| = 1$.
+$\sum b^2$ — the same normalized-latent form the gate's final MSE uses (§9) — and the impact applies
+it to **every** record and averages, instead of to the last record alone. Both runs start from the
+same noise (`prepare_noise` depends only on the seed and the latent shape), so
+$r_0^{(l)} = r_0^{\text{ref}}$ and the $t=0$ term is exactly 0: the mean is the sum of $T-1$ nonzero
+terms divided by $T$. The mean over a seed list is the stored `impacts[l]`; with the default
+`--seed 42`, $|S| = 1$.
 
 ### 2.7 Aggregate statistics and the seed-rank correlation
 
@@ -202,9 +300,9 @@ For each layer key, over the per-seed values $\{v_1,\dots,v_{n}\}$ (`n = n_seeds
 mean $\mu$; the **population** standard deviation $\sqrt{\frac1n\sum(v_i-\mu)^2}$; `max`; and `p95`
 = the element at sorted index $\operatorname{round}(0.95\,(n-1))$. `per_seed` stores the raw list.
 
-For every seed in which a layer is *complete* (it has a value for every seed in the list),
-`rank_per_seed[str(seed)]` is its position (1 = lowest impact) in the ascending sort of the
-complete layers for that seed.
+A layer is *complete* when it has a value for every seed in the list. For complete layers,
+`rank_per_seed[str(seed)]` is the layer's position (1 = lowest impact) among the complete layers in
+the ascending sort of that seed's values.
 
 With two or more seeds, `seed_rank_correlation` stores for each seed pair $(a,b)$ a Spearman $\rho$
 over the complete layers: average ranks (ties share the average of their positions; `_rank_average`
@@ -231,26 +329,31 @@ the original bias replaces the one in the source pack (which undoes a Card 1 del
 source pack may have applied to that layer). `bias_corr_pending.pop(mk, None)` in the converter is
 the same idea for the one-pass form: a reverted layer receives no Card 1 delta.
 
-After a run the identity that must hold is: `converted == stamped == scaled == metadata-entry count`,
-and `INT8 layers + reverted layers == candidates`. On the reference artifact that reads
-`185 = (185 − min(K, 185)) + min(K, 185)` INT8 layers; for `K ≤ 185` the pack carries
-**185 − K** INT8 layers.
+After a run two identities must hold on the saved file: the number of `int8` `.weight` tensors
+equals the number of stamps, of scales and of `_quantization_metadata.layers` entries, and that
+number plus the number of reverted layers equals the candidate count. For `K ≤ 185` the pack carries
+**185 − K** INT8 layers and `K` layers in their original dtype; the one-pass converter prints the
+same two numbers as `Converted layers: 185 − K` and `keep_sensitive reverted to original dtype: K`.
 
 ### 2.9 What the impact score does not capture
 
 - **Marginal, single-layer.** One layer is perturbed at a time on the pristine base; the score is
-  the first-order term of the sampling map's error with respect to that layer's quantization. The
-  sum of per-layer impacts is not the error of quantizing all of them together (interaction terms
-  are not measured by any single probe). The pipeline uses the ordering, not an additivity claim:
-  the gate re-measures the assembled pack.
+  the trajectory's response to that layer's quantization error when every other layer is exact.
+  It is not a linearized quantity but the full response to the finite error $\varepsilon$, and the
+  sum of per-layer impacts is not the error of quantizing all layers together: the interaction
+  between two layers' errors is measured by no single probe. The pipeline uses the ordering, not an
+  additivity claim; the gate re-measures the assembled pack.
 - **A ranking, not a bound.** `imp` is a measured relative MSE on a trajectory (by default one seed,
   `42`); it carries no confidence interval and is not comparable across different step counts or
   resolutions. `--seed` can average several seeds and `seed_rank_correlation` reports how stable
   the ordering is.
-- **Storage-dtype cast of the injection.** The injected $W_q$ is cast back to the base's storage
-  dtype (`qerr.to(w0.dtype)`) before the forward; a pack loaded as INT8 dequantizes to `float32`
-  inside the runtime. The probe therefore measures the ordering at the base's precision, not the
-  runtime's per-op numeric path. The gate is the arbiter of the assembled pack (§9).
+- **The runtime's integer arithmetic.** The probe evaluates the perturbed layer as a float linear
+  layer whose weight is $W_q$ rounded to the storage dtype (§2.3). The runtime evaluates the same
+  layer by rotating the activation, quantizing it row-wise to INT8 and running an int8 GEMM (§8.2).
+  The activation-quantization error of that path is not part of the impact (its size relative to
+  the weight error on synthetic data is measured in §2.3). The impact therefore
+  ranks the layers by the propagation of their **weight** error alone; the gate, which runs the real
+  runtime on the assembled pack, is the acceptance (§9).
 - **No image quality claim.** The metric compares latents; identical noise pictures correlate at
   0.99. Picture judgement is by decoding and looking.
 
@@ -271,8 +374,8 @@ ranking is read.
 
 ### 3.2 One layer at a time against the pristine base
 
-The probe keeps every other layer at the base precision and perturbs exactly one layer by its true
-ConvRot INT8 reconstruction. That isolates the layer's own contribution in the exact context the
+The probe keeps every other layer at the base precision and perturbs exactly one layer, replacing
+its weight with the layer's ConvRot INT8 reconstruction in the original basis (§2.3). That isolates the layer's own contribution in the exact context the
 model will run in (the real trajectory, the real conditioning, the real softmax/normalization
 nonlinearities and the real sampler schedule): if the base were already quantized on all layers, the
 measured drift would mix the other layers' errors with this one. The same reasoning is why the
@@ -292,10 +395,9 @@ source dtype.
 
 The reverse direction has four concrete properties:
 
-1. **The base pack is produced once by the converter and is the deterministic native reference.**
-   Moving K layers back to source dtype touches only those K layers' tensors; the rest of the pack
-   is byte-for-byte the converter's output. There is no second quantization pass for the remaining
-   layers.
+1. **The all-INT8 pack is quantized once and then edited.** Moving K layers back to source dtype
+   touches only those K layers' tensors; every other tensor of the pack is the converter's output,
+   unchanged. There is no second quantization pass for the remaining layers.
 2. **Restoration is exact and cheap.** A reverted layer is the original source tensor
    (`sd[wk] = base_tensor`), not a re-quantized approximation; the cost is reading K tensors from
    the base and deleting their scale/stamp entries.
@@ -304,8 +406,9 @@ The reverse direction has four concrete properties:
    `gen_reverse_int8.py` accepts K as a positional argument and writes a new file per K.
 4. **The full range is reachable.** At K=0 the pack is the all-INT8 baseline; at `K ≥ 185` every
    candidate is in its original dtype; intermediate K interpolates in the number of INT8 layers
-   (185 − min(K, 185)) — though quality is not monotone in any single scalar, which is what the
-   gate is for.
+   (185 − min(K, 185)). A larger K does not move every seed the same way — from K=0 to K=100 in
+   §10.2, four seeds move to a better verdict and two move from same-image to drifted — which is
+   why the gate, not K itself, decides.
 
 ### 3.5 What the v1.1 ranking replaces
 
@@ -324,17 +427,18 @@ without `--impact` raises.
 ### 4.1 The candidate set
 
 The converter's eligibility rule (same as v1.0): a key under the detected prefix, ending in
-`.weight`, with `ndim ∈ {2,4}` and a float16/bfloat16 dtype. There is **no structure blacklist** on
-this family — no `first.`/`last.`/`mod.`/`norm`/`projector` exclusion list, no BF16-keep list on
-particular block names.
+`.weight`, with `ndim ∈ {2,4}` and a float16/bfloat16 dtype. A `float32` `.weight` with
+`ndim ∈ {2,4}` under the prefix is kept in `float32` and is never a candidate. There is **no
+structure blacklist** on this family — no `first.`/`last.`/`mod.`/`norm`/`projector` exclusion
+list, no BF16-keep list on particular block names.
 
 The impact tool enumerates its targets from the loaded Comfy model's `named_modules()`: a module is
 a target when its `weight` is a tensor, `ndim == 2`, and
 `convrot_group_size_for_features(int(weight.shape[1]), groupsize)` returns a group size.
 `--artifact <pack>` narrows the target list to the layers recorded in that pack's
-`_quantization_metadata.layers`; `--protect_list` filters the target list against listed layer
-names; `--limit N` keeps the first N targets (debug). On the checkpoints measured so far every
-candidate is a 2-D Linear, so the two definitions describe the same 185 modules.
+`_quantization_metadata.layers`; `--protect_list`, `--artifact` and `--limit N` can narrow the list
+(§5.3). On the reference checkpoint every candidate
+is a 2-D Linear with a valid group, so the two definitions describe the same 185 modules.
 
 ### 4.2 The measured inventory
 
@@ -372,15 +476,16 @@ the same derivation applied to the pack gives
 | `dim` | `shared_block_modulation.weight.shape[0] // 6` | **3072** |
 | `ffn_dim` | `layers.0.proj.ffn_up_gate.weight.shape[0] // 2` | **8192** |
 | `num_heads` | `dim // 128` | **24** |
-| `head_dim` | `q_norm.weight.shape[0]` | **128** |
+| `head_dim` | not returned separately; fixed by `num_heads = dim // 128` (`dim = num_heads × 128`) | **128** |
 | `num_layers` | max index over `layers.\d+.` + 1 | **42** |
 | `text_dim` | `text_embedder.proj.weight.shape[1]` | **4096** |
 | `latent_channels` | `video_embedder.weight.shape[1]` | **128** |
 | `fused_qkv` | `layers.0.proj.qkv.weight` present | **True** |
 
-The `// 6` and `// 2` are not guesses: `shared_block_modulation` emits six modulation vectors per
-token and `ffn_up_gate` fuses the gate and up projections, so the divisors follow from what the
-module must produce. Detection is **fatal on failure** — a file without
+The `// 6` and `// 2` follow from the model definition: `shared_block_modulation` is
+`Linear(dim, 6 * dim)` whose output is unflattened to six modulation vectors, `ffn_up_gate` is
+`Linear(dim, 2 * ffn_dim)` fusing the gate and up projections, and the model sets
+`head_dim = dim // num_heads`. Detection is **fatal on failure** — a file without
 `shared_block_modulation.weight` aborts rather than producing a pack with the wrong geometry, and a
 file with the first key but not `layers.0.proj.ffn_up_gate.weight` aborts with an explicit
 "signature incomplete" error instead of guessing the feed-forward width. `diag_impact.py` runs the
@@ -389,7 +494,7 @@ same signature test before loading anything (`verify_moss_signature`), over the 
 
 ### 4.4 No Conv2d on this family
 
-The reference checkpoints hold **0** four-dimensional weights, measured on the artifact itself. The
+The reference checkpoint holds **0** four-dimensional weights, measured on the artifact itself. The
 rotation branch for `Conv2d` exists (`rotate_weight_conv2d` in the converter) but never fires here,
 and no run recorded in this repository exercises it; `diag_impact.convrot_int8_quant_error` returns
 `None` for `ndim != 2` and the diag loop enumerates only 2-D weights. A MOSS-Image checkpoint with
@@ -400,7 +505,8 @@ no 4-D branch, so such a layer would be absent from the ranking.
 
 ### 4.5 The candidate size table
 
-The 185 candidates are the four block modules over 42 blocks plus 17 weights outside the blocks:
+The 185 candidates are the four block modules over 42 blocks plus 17 weights outside the blocks.
+The shapes were read from the header of the reference pack (§4.2):
 
 | Module | Shape $[O, K]$ | Count |
 |---|---|---|
@@ -411,13 +517,19 @@ The 185 candidates are the four block modules over 42 blocks plus 17 weights out
 | `shared_block_modulation` | `[18432, 3072]` | 1 |
 | `video_head_modulation` | `[6144, 3072]` | 1 |
 | `text_embedder.proj` | `[3072, 4096]` | 1 |
-| `text_embedder.blocks.{0,1}` (5 each: `qkv`, `proj`, `ffn_up`, `ffn_gate`, `ffn_down`) | — | 10 |
+| `text_embedder.blocks.{0,1}.qkv` | `[9216, 3072]` | 2 |
+| `text_embedder.blocks.{0,1}.proj` | `[3072, 3072]` | 2 |
+| `text_embedder.blocks.{0,1}.ffn_up` | `[8192, 3072]` | 2 |
+| `text_embedder.blocks.{0,1}.ffn_gate` | `[8192, 3072]` | 2 |
+| `text_embedder.blocks.{0,1}.ffn_down` | `[3072, 8192]` | 2 |
 | `time_embedding.0` | `[3072, 256]` | 1 |
 | `time_embedding.2` | `[3072, 3072]` | 1 |
 | `video_embedder` | `[3072, 128]` | 1 |
 | `final_linear_video` | `[128, 3072]` | 1 |
 
-`42 × 4 + 17 = 185` accounts for every candidate; `17 = 1 + 1 + 1 + 10 + 2 + 1 + 1`.
+`42 × 4 + 17 = 185` accounts for every candidate; `17 = 1 + 1 + 1 + 10 + 2 + 1 + 1`. Summed over the
+185 shapes, $\sum O = 1{,}433{,}728$ and $\sum O K = 5{,}081{,}923{,}584$ — both equal to the sums
+read from the pack's tensor headers (§11.2).
 
 ---
 
@@ -439,23 +551,24 @@ The 185 candidates are the four block modules over 42 blocks plus 17 weights out
 | `--cfg` | 1.0 | CFG (MOSS-Image default 1.0). |
 | `--sampler`, `--scheduler` | `euler`, `simple` | Sampler and scheduler names passed to `comfy.sample.sample`. |
 | `--groupsize` | 256 | Preferred group size; the divisor rule (§2.4) adapts it per layer. |
-| `--artifact` | None | Optional ConvRot INT8 pack: narrow the candidate list to the layers that pack converted (§5.3). |
+| `--artifact` | None | Optional ConvRot INT8 pack: narrow the candidate list to the layers that pack holds as INT8 (§5.3). |
 | `--protect_list` | None | json/txt of layer names to exclude from measurement (§5.3). |
 | `--limit` | None | Measure only the first N targets (debug). |
 | `--progress-every` | 25 | Progress print cadence. |
 
-The tool prints its parity-relevant settings before running: the pristine line
+The tool prints its measurement settings before running: the pristine line
 `[*] pristine run (steps=…, seed=…, cfg=…, sampler/scheduler, WxH)`, the seed list
 `[*] multi-seed impact: N seeds -> [...]`, and the target counts
-`[target] modules eligible for ConvRot INT8: M` and `[target] measuring: N`. These lines are the
-record that the impact was measured at the same settings the gate is run at.
+`[target] modules eligible for ConvRot INT8: M` and `[target] measuring: N`. The defaults for steps,
+resolution, cfg, sampler and scheduler are the gate's defaults (§9.3); the seeds are the tool's own
+(`42` by default), not the gate's 25-seed list.
 
 ### 5.2 Setup and load path
 
 1. **Determinism switches before anything is loaded**:
-   `torch.backends.cudnn.deterministic = True`, `torch.backends.cudnn.benchmark = False`.
-   Two trajectories at the same seed with the same weights then traverse the same kernels in the
-   same order, which is what makes the pristine-vs-probe difference attributable to the layer.
+   `torch.backends.cudnn.deterministic = True`, `torch.backends.cudnn.benchmark = False`, so cuDNN
+   selects deterministic algorithms and does not autotune between runs. Together with the re-seeded
+   noise of step 5, this is what lets the pristine-vs-probe difference be attributed to the layer.
 2. **Signature gate first**: `verify_moss_signature(args.base)` opens the checkpoint with
    `safe_open` (cpu) and accepts the file only if one of the three prefix forms carries
    `shared_block_modulation.weight` together with `layers.0.proj.ffn_up_gate.weight`. A file that
@@ -475,15 +588,17 @@ record that the impact was measured at the same settings the gate is run at.
    `clip.cond_stage_model.cpu()`, `mm.unload_model_and_clones(patcher)` for the CLIP patcher, deletes
    the clip and calls `torch.cuda.empty_cache()`. The print `  [Offload] CLIP (Qwen3.5-9B) unloaded.`
    marks that the 9B encoder is out of VRAM before the first trajectory — the encode is done once and
-   its conditionings are reused for the pristine run and for every layer probe. (CLIP offload is
-   explicitly the benchmark-time allowance; the DiT itself is never offloaded: every probe runs on
-   the device the base was loaded to.)
+   its conditionings are reused for the pristine run and for every layer probe. (The DiT itself is
+   never offloaded: every probe runs on the device the base was loaded to.)
 5. **Fixed starting latent**: `make_latent(model, width, height)` builds
    `torch.zeros([1, 128, height // 16, width // 16], device=mm.intermediate_device(), dtype=torch.float32)`
    and passes it through `comfy_sample.fix_empty_latent_channels(model, latent)`. Every run in the
    measurement — pristine and every probe, every seed — starts from this same latent object (moved to
-   the model device once if needed), so the noise is fully determined by `--seed` through
-   `comfy_sample.prepare_noise(latent0, seed, None)`.
+   the model device once if needed). `comfy_sample.prepare_noise(latent0, seed, None)` seeds a
+   generator with `torch.manual_seed(seed)` and draws standard-normal noise of the latent's shape on
+   the CPU, so the starting noise depends only on the seed and the shape. `torch.manual_seed` also
+   resets the global generators, so every trajectory call — pristine or probe — begins from the
+   same random state.
 
 ### 5.3 Target enumeration
 
@@ -495,32 +610,38 @@ The base model's `named_modules()` is scanned once:
   `None`;
 - store `mods[name] = (module, gs)`.
 
-This makes the **diag target set** exactly "2-D Linear modules whose `in_features` has a power-of-4
-divisor ≤ 256". There is no structure exclusion: norms, embeddings and modulation linears are
+This makes the **diag target set** exactly "2-D modules whose `in_features` has a power-of-4 divisor
+reached from `--groupsize` by dividing by 4" (with the default 256: a divisor of 256). There is no
+structure exclusion: norms, embeddings and modulation linears are
 included whenever they have a 2-D weight and a valid divisor — that is the same rule the converter
 uses to decide which layers can be rotated. The print `[target] modules eligible for ConvRot INT8: M`
 reports the count; on the 185-candidate reference geometry it is 185.
 
 **`--artifact <pack>` narrowing.** The tool reads the pack's `_quantization_metadata`, takes the
-`layers` keys (the layers the pack converted to INT8), strips `model.diffusion_model.` /
+`layers` keys (the layers the pack holds as INT8), strips `model.diffusion_model.` /
 `diffusion_model.` from each, and tries to resolve it against the module names as
 `diffusion_model.{b}` first, then `b` (Comfy's `BaseModel` prefixes `named_modules()` names with
 `diffusion_model.`). Unresolved entries are counted as "not eligible" and dropped; duplicates are
 removed; the print is
 `[target] artifact mode: {len(wanted)} pack layers -> {len(targets)} measured; excluded {len(skipped)} not eligible`.
-Passing a pack whose metadata lists protected (non-INT8) layers would shrink the measured set to the
-layers that pack quantized, which is not the whole candidate surface — the impact ranking for a new
-reverse selection must cover **all** candidates, so the plain (no `--artifact`) enumeration is the
-default and the correct input for a fresh reverse run.
+`_quantization_metadata.layers` lists only the layers a pack holds as INT8, so `--artifact` shrinks
+the measured set to those layers and the protected layers of a hybrid pack drop out of the ranking.
+The impact ranking for a new reverse selection must cover **all** candidates, so the plain
+(no `--artifact`) enumeration is the correct input for a fresh reverse run; the option is for
+re-measuring the INT8 subset of an existing pack.
 
 **`--protect_list <json|txt>`.** The file is a json (optionally under keys `protected` / `layers` /
 `names` / `protect`, else a list or a dict whose keys are the names) or a text file with one name
-per line. Each name has a trailing `.weight` removed and the model prefixes stripped, and the
-target list is filtered by set membership against those normalized names; the print is
-`[target] protect_list: N names -> excluded X of Y`. The normalized protect names are prefix-free,
-while the list produced by `named_modules()` carries the `diffusion_model.` prefix — the filter is
-therefore an additional exclusion mechanism layered on top of the artifact/limit selection, not a
-substitute for measuring the full surface.
+per line. Each name has a trailing `.weight` removed and the model prefixes
+(`model.diffusion_model.`, `diffusion_model.`) stripped; the target list is then filtered by exact
+string membership, `t not in protect`; the print is
+`[target] protect_list: N names -> excluded X of Y`. The enumerated target names carry the prefix
+that Comfy's `BaseModel` gives to `named_modules()` (`diffusion_model.…`, the form the artifact
+branch tries first), while the normalized list names carry none. A list written with plain layer
+names therefore matches no target and the filter excludes 0. Read the printed `excluded X of Y`
+after using this option; `X = 0` means the list did not act. (This follows from the code —
+`comfy/model_base.py` stores the DiT as the attribute `diffusion_model`, and the tool's own artifact
+branch tries `diffusion_model.{b}` first; the option was not run for this guide.)
 
 **`--limit N`** keeps `targets[:N]` after the filters. It is a debug switch: the stored impacts for
 the remaining layers are absent from the json, and the converter treats missing entries as
@@ -545,16 +666,17 @@ return xs
 ```
 
 - **The production sampler**: `comfy.sample.sample` — the same entry the benchmark
-  (`benchmark/moss_int8_traj_compare.py`) uses, with the same `denoise=1.0`, fixed `noise` prepared
-  from the same latent and seed, and `cfg`/`sampler`/`scheduler` passed through from the CLI.
-  `prepare_noise(latent0, seed, None)` scales the noise per latent channel from the generator seeded
-  by `seed`; the noise tensor is computed once per trajectory call, so pristine and probe at the
-  same seed begin from bit-identical noise.
-- **What is recorded**: the callback stores `x` — the sampler's current latent at that step, after
-  the model evaluation — cast to `float32` on CPU. `xs` has one entry per callback fire, in step
-  order. `len(xs)` is the number of recorded steps $T$ used in §2.6. Detaching and moving to CPU
-  keeps the list independent of later in-place sampler updates and out of the GPU memory
-  high-water mark. The stored tensors are `float32` copies; `rel_mse` casts them again (no-op).
+  (`benchmark/moss_int8_traj_compare.py`) uses, with the same `denoise=1.0`, a `noise` tensor drawn
+  from the same latent shape and seed, and `cfg`/`sampler`/`scheduler` passed through from the CLI.
+  `prepare_noise(latent0, seed, None)` draws standard-normal noise on the CPU from a generator
+  seeded with `torch.manual_seed(seed)`; it is called at the start of every trajectory, so the
+  pristine run and the probe run of one seed begin from the same noise.
+- **What is recorded**: the callback receives the step index and the latent `x` that was the
+  *input* of that step's model evaluation (`sample_euler` calls it after the evaluation and before
+  the Euler update), and it stores that tensor as `float32` on CPU. `xs` therefore has one entry per
+  step, in step order — `len(xs) = T = steps` — and record $i$ is the input of step $i$ (§2.6).
+  Detaching and copying to CPU keeps the list independent of the sampler's later in-place updates
+  and out of the GPU memory high-water mark.
 - **Restoration of the trained weights is not this function's job**: `run_trajectory` never mutates
   the model. The probe loop (§5.5) owns the weight swap and the `finally` restore.
 
@@ -591,20 +713,21 @@ Properties that the numbers depend on:
 1. **One pristine trajectory per seed.** `x_ref` is computed once before the target loop and reused
    for every layer probe of that seed. The 185 probes of a seed therefore all compare against the
    same reference tensor list.
-2. **The injected weight is the true ConvRot INT8 reconstruction in the original basis.**
+2. **The injected weight is the ConvRot INT8 reconstruction in the original basis.**
    `convrot_int8_quant_error(w0, gs)` (§2.3) takes the module's own weight `w0` (cloned so the
    in-place `copy_` cannot disturb the original), rotates it, quantizes per out-channel, dequantizes
-   and un-rotates; the result is copied back into `m.weight.data` **cast to the module's storage
-   dtype** `w0.dtype` (`bfloat16` or `float16`). The cast is the dtype at which the base holds
-   weights; it is not a quantization of the reconstruction.
+   and un-rotates; the result is copied into `m.weight.data` **rounded to the module's storage
+   dtype** `w0.dtype` (`bfloat16` or `float16`, §2.3). The injected error is therefore
+   $\operatorname{round}(W_q) - W$, with $W$ the base weight in the same storage dtype.
 3. **`qerr is None` means "not probeable" and is skipped, not scored 0.** For a 2-D weight this can
    only happen if no group size divides `in_features` — such a module would not be in `mods` in the
    first place (§5.3), so the print is a defensive branch. A skipped layer receives no impact entry.
-4. **The probe result is the mean over all recorded steps** of `rel_mse(x_t[i], x_ref[i])`. Both
+4. **The probe result is the mean over all records** of `rel_mse(x_t[i], x_ref[i])`. Both
    lists come from the same sampler configuration, so `len(x_t) == len(x_ref)` ($T$). `rel_mse`
    normalizes by the energy of the **pristine** latent $\sum (x^{\text{ref}})^2$ — the denominator is
    the reference, the numerator is the squared perturbation — making the value the fractional energy
-   of the drift the layer introduced at that step.
+   of the drift the layer has produced at that record. The first record is the common starting
+   noise in both runs, so its term is 0 (§2.6).
 5. **An exception is recorded as `nan` and excluded.** The `except` prints `  ERR {name}: {e}` and
    sets `imp = nan`; the `finally` still restores `w0`. Only finite values are appended to
    `per_seed`. A layer that errored on every seed is absent from `impacts` entirely; a layer that
@@ -614,10 +737,11 @@ Properties that the numbers depend on:
    returns the exact original storage (a clone of the pre-probe tensor, same dtype, same bits);
    `del w0, qerr` drops the references. The next probe starts from the pristine weight.
 7. **Key namespace.** `_pack_key(n)` strips `model.diffusion_model.` / `diffusion_model.` if present
-   and prefixes `model.diffusion_model.` — the keys in `impacts` therefore match the pack namespace
-   the converters write in `_quantization_metadata.layers`. `gen_reverse_int8.py` strips suffixes
-   and prefixes again when matching, and the v1.1 converter compares on `_short_name` (no prefix,
-   no `.weight`), so either key spelling resolves.
+   and prefixes `model.diffusion_model.` — the keys in `impacts` are thus the pack's **tensor-key**
+   spelling (`model.diffusion_model.layers.0.proj.qkv`), whereas `_quantization_metadata.layers`
+   uses the prefix-free short name (`layers.0.proj.qkv`, §8.1). Both consumers normalize before
+   matching — `gen_reverse_int8.py` with `_strip_model_prefix` and `_strip_weight_suffix`, the v1.1
+   converter with `_short_name` — so either spelling resolves.
 
 Per-seed loop structure: for each seed, one pristine run followed by one probe run per target. A
 run of the tool with `--seed 42` on 185 targets performs `1 + 185 = 186` trajectories for the single
@@ -645,7 +769,8 @@ for i_seed, seed_value in enumerate(seeds):
   `None` when the list is empty. With one seed, mean = max = p95 = that seed's value, std = 0.
 - `rank_per_seed` gives 1-based positions in the **ascending** impact order (1 = lowest = safest);
   it is attached only to complete layers, for every seed in the list.
-- `seed_rank_correlation` is present whenever `len(complete) >= 2 and len(seeds) >= 2`: for each
+- `seed_rank_correlation` carries a `pairs` list only when `len(complete) >= 2 and len(seeds) >= 2`:
+  for each
   seed pair `{a, b}`, `rho` is the Spearman rank correlation of the two per-seed value vectors over
   the complete layers (`_rank_average` gives 1-based average ranks with ties sharing the mean
   position, `_spearman` is the Pearson correlation of those rank vectors), plus `n_layers`; the
@@ -656,7 +781,7 @@ The payload written with `json.dump(payload, f, indent=1)`:
 
 | Field | Content |
 |---|---|
-| `x_ref_norm` | `float((xr * xr).sum())` of the last recorded pristine latent `x_ref[-1]` (float32 reshaped to `(1, -1)`), the energy scale of the final step. |
+| `x_ref_norm` | `float((xr * xr).sum())` of the last record of the pristine run of the last seed (`x_ref[-1]`, float32 reshaped to `(1, -1)`): the energy of the latent that enters the last step. |
 | `steps` | `args.steps`. |
 | `seeds` | The parsed seed list. |
 | `impact_stats` | Per-layer `{mean, std, max, p95, n_seeds, per_seed}` plus `rank_per_seed` for complete layers. |
@@ -681,8 +806,9 @@ ranking for this pack.
   A json measured on a different checkpoint is a different ranking and must not be passed to a
   converter or reverse builder for this one.
 - **Settings are part of the measurement.** `--steps` (default 25), `--width/--height` (1024),
-  `--cfg` (1.0), `--sampler euler`, `--scheduler simple` and `--seed 42` are the defaults the
-  acceptance gate also runs with. Changing any of them changes the trajectory and therefore the
+  `--cfg` (1.0), `--sampler euler` and `--scheduler simple` default to the values the acceptance
+  gate also uses; `--seed` defaults to `42`, while the gate compares packs on its own 25-seed list.
+  Changing any of them changes the trajectory and therefore the
   impact values; the stored fields make a mismatch visible.
 - **The full candidate surface is measured without narrowing.** `--artifact`, `--protect_list` and
   `--limit` exist to narrow a debug run; a reverse ranking intended for production is measured on
@@ -783,7 +909,7 @@ For an all-INT8 source pack, a matching base and `0 < k ≤ len(ranked)`:
 | Non-reverted tensors are byte-identical to the source pack | They are carried in `sd` from the source `get_tensor` results and re-saved; only the keys of §6.2.5 are replaced or deleted. |
 | Reverted layers carry no `.weight_scale`, no `.comfy_quant`, no metadata entry | The two keys are deleted and all three metadata key spellings are popped. |
 | The metadata still describes every remaining INT8 layer | `meta["layers"]` starts as the source's and only the reverted layers' entries are popped; `remaining INT8 layers in metadata` equals the number of INT8 `.weight` tensors left in `sd`. |
-| `Converted` and metadata counts agree | The source pack's identity (stamps = scales = metadata entries = INT8 weights, §11) holds on the saved file; the reverse removes one scale, one stamp and one metadata entry per reverted layer. |
+| `Converted` and metadata counts agree | The source pack's identities (INT8 weights = stamps = scales = metadata entries, §8.3) hold on the saved file; the reverse removes one scale, one stamp and one metadata entry per reverted layer. |
 | An empty selection is not written | `n_reverted == 0` exits before `save_file`. |
 | Output name is what was asked | `OUT = os.path.join(a.out_dir, a.out_name)`; the size print uses `os.path.getsize(OUT)`. |
 
@@ -802,7 +928,7 @@ For an all-INT8 source pack, a matching base and `0 < k ≤ len(ranked)`:
   `k` is "the first k of the descending ranking", not "exactly k layers of a particular subset".
 - **The base must be the same model.** Nothing in the script compares a reverted tensor's shape
   against the INT8 weight's shape beyond the base lookup: a base from a different checkpoint with
-  the same key names would silently produce a mixed pack. The contract is §13.3.
+  the same key names would silently produce a mixed pack. The contract is item 4 of §13.
 
 ### 6.5 Synthetic exercise of the builder
 
@@ -835,7 +961,7 @@ What changed, as code facts:
 
 | v1.0 part | Status in v1.1 (`moss/hswq_convrot_int8_moss_v1.1.py`) |
 |---|---|
-| DualMonitor x HistMSE composite ranking (histogram functions `_pool_midranks` etc.) | **Removed.** The histogram import and the composite-ranking function group of v1.0 are not present; no histogram computation remains in the v1.1 file (the only occurrence of the word is a header comment stating that the composite ranking is v1.0). |
+| DualMonitor x HistMSE composite ranking | **Removed.** The six functions that implement it in the v1.0 file (`_pool_midranks`, `_true_median`, `_iqr`, `_derive_dm_hist_weights`, `_composite_dm_hist`, `_histogram_mse_score`) are absent from the v1.1 file (checked by name on both modules); no histogram computation remains, and the word survives only in a header comment stating that the composite ranking is v1.0. |
 | `--keep_sensitive M` ranked by the v1.0 composite | **Replaced** by the `diag_impact.py` ranking: `--keep_sensitive K` requires `--impact <json>`, sorts descending impact and reverts the top K. |
 | DualMonitor calibration | Kept, but only as the **Card 1 consumer**: `run_dual_monitor = use_bias or have_calib_paths` — it runs only when `--bias_correction` is set or both calibration paths are given. It has no role in selecting protected layers. |
 | `--keep_sensitive 0` | Default: complete all-INT8 ConvRot pack (no layer reverted), the input `gen_reverse_int8.py` consumes. |
@@ -872,7 +998,7 @@ composite, and there is no path that runs `--keep_sensitive K` without an impact
 ### 7.4 The conversion loop and the Card 1 pending list
 
 For each candidate weight the converter chooses its branch and records the INT8 tensors (same code
-as v1.0, L1000-1075):
+as v1.0, L974-1075):
 
 - **ConvRot Linear / Conv2d (`enable_convrot` and a valid group size)** — rotate with the
   group-wise Hadamard, `q, scale = pack_channelwise(w_rot)`, `quant_config = {"format":
@@ -896,6 +1022,22 @@ increments `bias_corr_skipped_no_act`. The deltas are applied **after** the reve
 step, so a layer that is reverted receives none (§7.5), and only layers that still have a `.bias`
 key take a delta (`bias_corr_skipped_no_bias` otherwise).
 
+**The correction, and why the rotation cancels.** For a layer $y = Wx + b$ whose quantized form
+computes $y_q = W_q x + b'$, matching the mean output under the layer's input mean $\mu_x$ gives
+$\Delta b = -(W_q - W)\,\mu_x$ (derivation in §2.9 of the v1.0 guide). Under ConvRot the converter
+forms the delta in the rotated basis, from the rotated weight error $E = dq_{\text{rot}} - W_{\text{rot}}$
+and the rotated input mean $H_g\mu_x$ (that is what the `rotate_weight` call on `act_mean` produces):
+
+$$-\big(dq_{\text{rot}} - W_{\text{rot}}\big)\,H_g\mu_x \;=\; -\,E H_g\,\mu_x \;=\; -(W_q - W)\,\mu_x$$
+
+because $E H_g = \varepsilon = W_q - W$ (§2.3) and $H_g^\top = H_g$. The rotated-basis contraction
+therefore equals the unrotated one exactly. The converter prints a WARN calling the ConvRot form
+approximate; what is approximate is the input mean, which DualMonitor measures on the float DiT,
+not the algebra. Measured with the real functions on a random $64\times768$ weight and a random
+$\mu_x$: in `float64` the two contractions differ by **3.5e-14** (largest entry of the delta
+0.503), and the converter's `float32` path (`pack_channelwise`, `rotate_weight`,
+`compute_int8_bias_delta`) reproduces $(W_q - W)\mu_x$ to **2.1e-05** (relative 4.2e-05).
+
 The v1.1 file prints at startup `Mode Moss-v1.1 | device=… | FULL ConvRot INT8 (MOSS-Image)`; with
 ConvRot on: `  [ConvRot] FULL ON | Linear + Conv2d (preferred groupsize=…; adaptive power-of-4 divisor) | Hadamard self-contained in this file`;
 with bias correction: a WARN that the Card 1 DualMonitor means come from the unrotated float DiT
@@ -912,10 +1054,11 @@ After the conversion loop, with `use_keep_sensitive` true:
    `RuntimeError: impact json has no impacts map: <path>`.
 2. **Name normalization**: `_short_name(name)` strips a trailing `.weight` and then
    `model.diffusion_model.` / `diffusion_model.` — the impact keys are stored in the pack namespace
-   (`_pack_key` adds `model.diffusion_model.`), the converter's module keys are the Comfy names; both
-   reduce to the same short name. `impact_by_short = {_short_name(k): float(v) for k, v in impacts.items()}`.
+   (`_pack_key` adds `model.diffusion_model.`), and the converter's module keys are the file keys
+   without `.weight` (the same prefix); both
+   reduce to the same prefix-free short name. `impact_by_short = {_short_name(k): float(v) for k, v in impacts.items()}`.
 3. **Pool and rank**: the pool is `converted_module_keys` (the layers the converter just turned to
-   INT8 — protected-by-construction layers that were never converted are not in it and cannot be
+   INT8 — a layer that was never a candidate is not in it and cannot be
    "reverted"); for each pool member with an impact entry it appends `(module_key, value)` to
    `ranked` and counts `no_impact` otherwise; `ranked.sort(key=lambda kv: kv[1], reverse=True)` —
    **descending**, highest impact first. `n_ks = min(keep_sensitive, len(ranked))`;
@@ -936,8 +1079,8 @@ After the conversion loop, with `use_keep_sensitive` true:
 Order of operations is the invariant to remember: **quantize all candidates → revert the top K →
 apply Card 1 deltas to the remaining INT8 layers → save.** The delta application is `if
 bias_correction and bias_corr_pending:` over the pending dict after the pops, so a reverted layer
-is skipped without any special case; its original `bias` (if the base has one) is what the saved
-pack carries, since the whole `state_dict` entry for that layer was restored from the input.
+is skipped without any special case: its delta was still pending, has just been popped, and its
+bias is saved as loaded from the input.
 
 ### 7.6 Output metadata and closing prints
 
@@ -969,11 +1112,12 @@ ConvRot FULL (Linear+Conv2d): <enable_convrot>
 ```
 
 `Converted layers` is `converted_count` **after** the decrements of the reversion: a one-pass run
-with 185 candidates and `--keep_sensitive K` prints `Converted layers: 185 − K`. `Kept (other)` is
-the non-candidate count (norms, embeddings, non-`.weight` tensors, float32 weights that the
-converter skips when its clamp branch triggers — unchanged from v1.0). `BF16 keep (non-diffusion)`
-counts keys matched by `_is_non_diffusion_key`. `ConvRot Linear` counts the layers stamped with a
-group size; `plain INT8` counts the modules that fell to the tensorwise branch.
+with 185 candidates and `--keep_sensitive K` prints `Converted layers: 185 − K`. `Kept (other)`
+(`skipped_count`) counts the tensors that are not candidates — on the reference geometry the 177
+one-dimensional norms and the 16 biases. `BF16 keep (non-diffusion)` (`bf16_keep`) counts the keys
+matched by `_is_non_diffusion_key` plus any `float32` `.weight` of 2 or 4 dimensions under the
+prefix, which the converter keeps in `float32`. `ConvRot Linear` counts the layers stamped with a
+group size; `plain INT8` counts the modules that fell to the plain branch.
 
 ### 7.7 Synthetic exercise of the one-pass form
 
@@ -1012,7 +1156,7 @@ example `model.diffusion_model.layers.0.proj.qkv`):
 | `K.weight` | `int8` | The quantized weight: the rotated ConvRot Linear weight `q` (per-out-channel symmetric codes) for ConvRot layers, or the tensorwise codes for the plain branch. |
 | `K.weight_scale` | `float32` | The per-out-channel scale, shape `[O, 1]` for a 2-D Linear (or `[O, 1, 1, 1]` for a 4-D Conv2d); plain tensorwise scale is a scalar tensor. |
 | `K.comfy_quant` | `uint8` | The serialized quant stamp: the UTF-8 bytes of the compact JSON config (`separators=(",", ":")`), stored as a 1-D uint8 tensor by `_encode_comfy_quant`. |
-| `K.bias` (if the layer has one) | original dtype (`bfloat16`) | Bias (possibly carrying a Card 1 delta if `--bias_correction` was on). |
+| `K.bias` (if the layer has one) | original dtype (`bfloat16` or `float16`) | Bias (carrying a Card 1 delta if `--bias_correction` was on). |
 | `K.weight` for a **reverted** layer | original dtype (`bfloat16`/`float16`) | The untouched source tensor; **no** `K.weight_scale`, **no** `K.comfy_quant`, **no** metadata entry. |
 
 The stamp JSON for a ConvRot layer is exactly
@@ -1044,16 +1188,35 @@ difference is which layers the K selection moved back to original dtype.
 
 ### 8.2 What the runtime reads
 
+Read from `comfy/ops.py` (`_load_quantized_module` and the linear forward) and `comfy_kitchen`
+(`int8_linear`, `tensor/int8.py`) of the reference runtime, and from the patch the gate applies
+before loading (`benchmark/int8/comfy_quant_int8.py`, `apply_comfy_quant_int8_patches`):
+
 - **Detection**: the pack's base is detected as the MOSS-Image family by the pair
   `shared_block_modulation.weight` + `layers.0.proj.ffn_up_gate.weight`; the geometry is read by
   `detect_moss_dit_config` (§4.3) and must equal the checkpoint's own shapes. The converter's failure
   on a missing key is fatal; the impact tool runs the same signature test first (§5.2).
-- **Quantized layers**: ComfyUI's core mixed-precision linear path loads a layer whose `.comfy_quant`
-  stamp declares `format: "int8_tensorwise"` as a quantized weight: the `int8` `weight` tensor
-  paired with the static `weight_scale` tensor, and dispatches to the `int8_linear` kernel
-  family. The `convrot: true` and `convrot_groupsize` fields put the layer on the ConvRot path:
-  the **activation is rotated online** by $H$ per group before the integer GEMM, and the linear map
-  applied is $x W_q^\top$ with $W_q = dq_{\text{rot}}H$ (the stored weight was rotated offline, §2.3).
+- **An INT8 layer is loaded as a quantized weight.** The loader pops the layer's `comfy_quant`
+  tensor, decodes it with `json.loads(layer_conf.numpy().tobytes())` and takes its `format` as the
+  layer's quant format. For `int8_tensorwise` it requires `weight_scale` (`Missing INT8 weight
+  scale for layer …` otherwise) and, when the stamp carries `convrot: true`, records `convrot` and
+  `convrot_groupsize` (default 256) on the weight's parameters. The `int8` `weight` and the
+  `float32` `weight_scale` are then held as one quantized tensor.
+- **The forward is `int8_linear` with the ConvRot flag.** The linear forward passes `convrot` and
+  `convrot_groupsize` from those parameters to `comfy_kitchen`'s `int8_linear`. For a ConvRot layer
+  that function rotates the activation group-wise ($x' = xH_g$, the expression
+  `x_grouped @ H` of `_rotate_activation`), quantizes it **row-wise to INT8** (one `float32` scale
+  per row; the eager reference sets it to $\max_k |x'_{\cdot,k}|/127$), runs an int8 × int8 GEMM
+  against the stored codes and applies the row scales and the per-channel weight scale to the
+  result. The weight side of the output is $x\,W_q^\top$ (§2.3); the row-wise quantization of the
+  activation is the runtime's own additional error.
+- **The gate patches the rotation path.** `benchmark/moss_int8_traj_compare.py` calls
+  `apply_comfy_quant_int8_patches()` before loading a pack. The patch disables the fused CUDA
+  ConvRot kernels and rebinds `_rotate_activation` in `comfy_kitchen` to a batched
+  `torch.matmul(x_grouped, h)` that casts $H$ to the activation's dtype, in which its entries
+  $\pm 2^{-k}$ are exact (§2.2). The rotation therefore runs as a plain matmul in the activation
+  dtype, followed by the row-wise quantization. (The remaining parts of the patch concern Conv2d
+  layers, stamp normalization and LoRA loading.)
 - **Kernel-level requirements, read from the installed `comfy_kitchen` code**: the ConvRot path is
   valid only with a **per-channel** scale — the tensorwise layout's quantizer raises
   `convrot is only supported when per_channel is True` and its dequantizer branches on
@@ -1061,12 +1224,12 @@ difference is which layers the K selection moved back to original dtype.
   with `pack_channelwise` ([O, 1] scale; §2.5), and the reason `--per_channel_int8` exists for the
   plain branch only: the v1.1 ConvRot branch never emits a scalar scale. A pack that stamps
   `convrot: true` with a scalar scale is not loadable by that quantizer.
-- **Reverted layers**: with no `.weight_scale` and no `.comfy_quant`, the loader sees only an
-  ordinary `bfloat16`/`float16` weight tensor and runs it on the standard float linear path —
-  no rotation is applied to their activations, which is exactly right because their weight is the
-  original (unrotated) source tensor. This is why the reversion must remove the scale and the stamp
-  together with replacing the weight: a reverted weight with a leftover stamp would be treated as
-  quantized.
+- **A reverted layer is loaded as an ordinary weight.** With no `comfy_quant` key, the loader
+  stores the weight as a plain parameter in the model's compute dtype and the layer runs the
+  ordinary float linear; no activation is rotated for it, which is what its unrotated source weight
+  requires. This is why a reversion removes the scale and the stamp together with replacing the
+  weight: a reverted weight with a leftover stamp would be loaded as quantized, and a stamp without
+  its scale fails with `Missing INT8 weight scale`.
 
 ### 8.3 Verification matrix for a freshly built v1.1 pack
 
@@ -1082,13 +1245,15 @@ the trajectory gate, §9):
 | Every stamp decodes to | `format: int8_tensorwise`, and for ConvRot layers `convrot: true` with `convrot_groupsize` equal to `convrot_group_size_for_features(in_features, 256)` — on the reference geometry this rule matched the stamp 153/153 with 0 mismatches (§2.4). |
 | Plain branch count | 0 on this geometry (every candidate has a power-of-4 divisor), so no stamp lacks `convrot`. |
 | Scale shape | `[O, 1]` float32 per 2-D ConvRot layer. |
-| Reverted layer | `.weight` dtype `bfloat16` (base dtype), equal to the base checkpoint tensor; no `.weight_scale`, no `.comfy_quant`; absent from `layers`. |
+| Reverted layer | `.weight` dtype equal to that tensor's dtype in the base checkpoint, and the tensor equal to the base tensor; no `.weight_scale`, no `.comfy_quant`; absent from `layers`. (The r100 pack holds its 100 reverted weights as 90 `bfloat16` and 10 `float16` tensors, §11.4.) |
 | `format_version` | `"1.0"`. |
 
-The byte-level arithmetic of these counts is in §11. On the all-INT8 pack (`K = 0`) the identities
-collapse to the measured reference: stamps 153, scales 153, metadata entries 153, INT8 weights
-153 = candidates 185 − 32 protected — the v1.0 reference pack is exactly such an all-INT8 plus
-32-protection configuration and is the artifact those byte numbers come from.
+The byte-level arithmetic of these counts is in §11. Measured on the two packs whose headers were
+read for this guide — the reference v1.0 pack (153 INT8 + 32 protected, 684 tensors) and the v1.1
+pack `OneObsession_BASE_v2_hswq_1off_r100.safetensors` (85 INT8 + 100 reverted, 548 tensors) —
+the scales and stamps are present on exactly the INT8 layers, the metadata keys are exactly the
+INT8 layers, every scale has shape `[O, 1]`, and the divisor rule reproduces the stamped group size
+on every INT8 layer (153 of 153 and 85 of 85). The all-INT8 pack (`K = 0`) carries 185 of each.
 
 ---
 
@@ -1096,23 +1261,30 @@ collapse to the measured reference: stamps 153, scales 153, metadata entries 153
 
 ### 9.1 What is compared
 
-`benchmark/moss_int8_traj_compare.py` runs, for each seed, a deterministic FP16 trajectory and one
-trajectory per candidate pack through the **production sampler** (`comfy.sample.sample`) on the same
-fixed latent and the same noise, recording the latent after each step, and compares the two
-per-step sequences. It is the same measurement mechanism as the impact tool (§5.4) — fixed
-`latent0`, `prepare_noise(latent0, seed, None)`, callback capture, `euler` / `simple` — with the two
-trajectories run on the base and on the pack.
+`benchmark/moss_int8_traj_compare.py` runs, for each seed, a trajectory on the FP16 base and one on
+the candidate pack through the **production sampler** (`comfy.sample.sample`) on the same fixed
+latent and the same noise, recording the latent of every step, and compares the two per-step
+sequences. It is the same mechanism as the impact tool (§5.4) — fixed `latent0`,
+`prepare_noise(latent0, seed, None)`, the same callback, `euler` / `simple` — with the pack's
+trajectory in place of the probe's. It also records the model's `denoised` prediction of each
+step (reported as `x0_cos` in the optional json output); the verdicts below use only the latent.
 
-For a seed $s$, with $x_t^{\text{FP16}}$ and $x_t^{\text{pack}}$ the latents at step $t$:
+The records are those of §2.6: with `--steps T` the callback fires $T$ times, and record $t$
+($0 \le t \le T-1$) is the latent that enters step $t$. For a seed $s$, with $r_t^{\text{FP16}}$
+and $r_t^{\text{pack}}$ the two records:
 
-$$\cos_t = \frac{\langle x_t^{\text{FP16}}, x_t^{\text{pack}}\rangle}{\lVert x_t^{\text{FP16}}\rVert\,\lVert x_t^{\text{pack}}\rVert}, \qquad
-\mathrm{final\text{-}cos} = \cos_T, \qquad
-\mathrm{final\text{-}mse} = \frac{\lVert x_T^{\text{FP16}} - x_T^{\text{pack}}\rVert^2}{\lVert x_T^{\text{FP16}}\rVert^2}$$
+$$\cos_t = \frac{\langle r_t^{\text{FP16}}, r_t^{\text{pack}}\rangle}{\lVert r_t^{\text{FP16}}\rVert\,\lVert r_t^{\text{pack}}\rVert}, \qquad
+\mathrm{final\text{-}cos} = \cos_{T-1}, \qquad
+\mathrm{final\text{-}mse} = \frac{\lVert r_{T-1}^{\text{FP16}} - r_{T-1}^{\text{pack}}\rVert^2}{\lVert r_{T-1}^{\text{FP16}}\rVert^2}$$
 
-$$\mathrm{max\_step\_drop} = \max_{t} \big(\cos_{t-1} - \cos_t\big)$$
+$$\mathrm{max\_step\_drop} = \max_{1 \le t \le T-1}\big(\cos_{t-1} - \cos_t\big)$$
 
-(step-to-step cosine decrease; the script prints it and the step at which it occurs when it crosses
-the threshold).
+The script's "final" latent is `xs[-1]`, the last record: the input of the last step, which is also
+the output of step $T-2$. The output of the last step itself — the tensor `sample` returns — is not
+compared. The step printed with a bifurcation (`@step N`) is the index $t$ of the record at which
+the largest step-to-step decrease ends, counted from 0: `@step 24` of a 25-step run is the decrease
+from record 23 to record 24, the last update the records cover. Record 0 is the common starting
+latent of the two runs (same seed and latent shape, hence the same noise), so $\cos_0 = 1$.
 
 ### 9.2 Verdicts and the gate line
 
@@ -1128,6 +1300,8 @@ The script's own definitions (docstring and constants):
 The script prints per-seed rows `final-cos=…  max_step_drop=…  -> verdict`, the summary table
 (`seed final-cos final-mse max-drop verdict`), `final-cosine: min=… mean=… max=…`,
 `same-image seeds : k/n`, `bifurcated seeds : k/n`, the `GATE:` line and `avg wall/seed: FP16 …s | INT8 …s (+…%)`.
+The percentage of the wall line is the time the INT8 run saves relative to the FP16 run,
+$(t_{\text{FP16}} - t_{\text{INT8}})/t_{\text{FP16}}$.
 
 ### 9.3 Default settings and the seed list
 
@@ -1145,7 +1319,7 @@ A gate verdict is reported only together with the seed list it was measured on. 
 §10 were recorded on a 25-seed list that is not that canonical list (the MOSS benchmark's recorded
 list: `42, 1337, 2024, 8888, 12345, 45678, 98765, 102030, 246810, 314159, 555555, 777777, 849201,
 1048576, 2847193, 5928104, 7182818, 9999999, 14285714, 27182818, 48151623, 67391024, 83910294,
-204858291, 105829104`); comparisons between runs are valid only within the same list and settings.
+105829104, 204858291`); comparisons between runs are valid only within the same list and settings.
 
 ### 9.4 What the gate does and does not establish
 
@@ -1167,8 +1341,9 @@ list: `42, 1337, 2024, 8888, 12345, 45678, 98765, 102030, 246810, 314159, 555555
 The only measured v1.1 real-checkpoint point recorded in the repository is the arm
 **`OneObsession_BASE_v2 1off r100`** (K = 100) against **native ConvRot INT8** (the all-INT8 pack
 with no layer protected, K = 0) in `benchmark result/score_moss_int8.txt`, reported in
-`benchmark result/benchmark_moss_int8.md` §2.8. The reported numbers (25-seed run, the recorded
-list of §9.3; setting fields are those the score block prints; the script's defaults are §9.3):
+`benchmark result/benchmark_moss_int8.md` §2.8. The reported numbers (25-seed run on the recorded
+list of §9.3; the score block prints no steps, resolution, cfg, sampler or scheduler, and the
+script's defaults are §9.3):
 
 | Arm | mean final-cos | min final-cos (seed) | max final-cos (seed) | mean final-mse | same-image | drifted | bifurcated | GATE line | avg wall/seed |
 |---|---|---|---|---|---|---|---|---|---|
@@ -1187,6 +1362,13 @@ Diff and per-seed tallies, computed from the same 25×2 rows:
   gate rule requires 0/25 bifurcated, so the printed verdict is FAIL. The native arm fails on mean
   and on four bifurcated seeds. No claim of a passing v1.1 configuration is made here — the single
   recorded point is a FAIL.
+
+**Size, read together with the trajectory numbers.** The r100 pack is the file
+`OneObsession_BASE_v2_hswq_1off_r100.safetensors`, measured at **7,835,645,062 B** (§11.4). It
+holds 85 INT8 layers and 100 layers in their original dtype — 90 `bfloat16` and 10 `float16` — so
+the trajectory gains above were obtained by keeping 100 of the 185 candidate layers out of INT8.
+An all-INT8 pack of the same 185 layers weighs 5,088,552,570 B (measured for the native pack of
+the reference geometry, §11.3), so the r100 pack is 2,747,092,492 B (54.0%) larger.
 
 ### 10.2 Per-seed transitions relative to the all-INT8 arm
 
@@ -1235,14 +1417,15 @@ measurement**:
   claimed and none should be inferred. The selection procedure for a new K is §12.
 - **No pass of the gate for v1.1.** The r100 arm is a FAIL as printed in §10.1; any future passing
   configuration must carry its own `GATE: … PASS` line and seed list.
-- **The r100 pack's byte size is not in the score log.** The trajectory log records cosines, MSEs,
-  verdicts and wall times; it does not print the candidate pack's file size. §11 therefore gives
-  the byte arithmetic for the reference artifact and the general formula, not a measured size for
-  the r100 file.
+- **The impact values behind r100 are not recorded.** The ranking that selected the 100 reverted
+  layers — its `impacts` map, its measurement settings and the json path — is not in the
+  repository, and no impact json for this checkpoint was found on the machine where the pack was
+  read. The only trace of the selection is the set of reverted layers in the pack (§11.4).
 - **Wall times are recorded per arm in the score log** (the `avg wall/seed` line quoted in §10.1)
-  and are not a controlled benchmark of a single variable: the r100 arm's INT8 wall (11.68 s) is
-  slower than the all-INT8 arm's (6.82 s) because 100 layers run the float path instead of the
-  integer kernel.
+  and are not a controlled benchmark of a single variable. The r100 arm's pack time (11.68 s) is
+  longer than the all-INT8 arm's (6.82 s), in line with 100 of its 185 candidate layers running on
+  the float path instead of the integer kernel; the log records no other difference between the
+  two runs.
 
 ---
 
@@ -1268,8 +1451,8 @@ the columns sum to the file size with **0 B difference**:
 | **File** | 684 | **5,657,523,266** |
 
 The same 185 weights in `bfloat16` would be 10,163,847,168 B; the pack's INT8 weight bytes are
-44.40% of that (**55.60%** reduction), and the protected 32 layers (568,981,408 B of weights +
-scales + stamps, **10.06%** of the pack) are the price for the 32 sections kept out of INT8.
+44.40% of that (**55.60%** reduction). Keeping the 32 layers out of INT8 costs 568,981,408 B over
+the all-INT8 configuration (§11.2) — **10.06%** of the pack.
 
 ### 11.2 The byte delta of one protected layer
 
@@ -1285,32 +1468,89 @@ $$\Delta(K_{\text{in}}, O) = 2 O K_{\text{in}} - \big(O K_{\text{in}} + 4 O + s_
 
 where $s_{\text{stamp}}$ is the exact byte length of that layer's stamp JSON (§8.1: 67 B for
 group size 256, 66 B for 64 on the reference geometry). The scales' 4 bytes per output channel are
-what the protection removes together with the stamps. Measured sums over the reference's 153 INT8
-layers: $\sum O = 1{,}335{,}424$ and $\sum O \cdot K_{\text{in}}$ such that the INT8 weight bytes
-equal 4,512,546,816; over the 32 protected layers $\sum O = 98{,}304$ with
-$\sum 2OK_{\text{in}} = 1{,}138{,}753{,}536$. For a v1.1 reverse pack the same arithmetic runs with
-**185 − K** INT8 layers and **K** protected ones; the total is `header + payload` and every term is
-a deterministic function of the layer shapes and the K chosen.
+what the protection gives up together with the stamps.
 
-### 11.3 The all-INT8 projection
+The sums come from the shapes of §4.5. Over all 185 candidates, $\sum O = 1{,}433{,}728$ and
+$\sum OK_{\text{in}} = 5{,}081{,}923{,}584$. Read from the reference pack's tensor headers, the
+153 INT8 layers contribute $\sum O = 1{,}335{,}424$ and $\sum OK_{\text{in}} = 4{,}512{,}546{,}816$,
+and the 32 protected layers $\sum O = 98{,}304$ and $\sum OK_{\text{in}} = 569{,}376{,}768$ — the
+two pairs add up to the shape-table totals exactly. Per block module, the cost of protecting one
+layer is:
 
-Projecting every one of the 185 candidates to INT8 with the same per-tensor rules (weights
-$O K_{\text{in}}$ int8, channelwise scales $4 O$ float32, stamps 11 B × 185 — the plain tensorwise
-stamp length, an estimate for the layers whose ConvRot stamp is longer) gives an all-INT8 payload
-of about 5,088,440,938 B before the header: weights 5,081,923,584 + scales 5,734,912 + stamps
-12,394 + norms 569,344 + biases 200,704. This is a **projection from the measured per-tensor
-sizes**, not a file that was built and measured; the measured file is the 153/32 reference above.
+| Module | $OK_{\text{in}}$ | $4O$ | Bytes added by protecting the layer |
+|---|---|---|---|
+| `layers.N.proj.qkv` | 28,311,552 | 36,864 | 28,274,621 |
+| `layers.N.proj.o` | 9,437,184 | 12,288 | 9,424,829 |
+| `layers.N.proj.ffn_up_gate` | 50,331,648 | 65,536 | 50,266,045 |
+| `layers.N.proj.ffn_down` | 25,165,824 | 12,288 | 25,153,469 |
+
+For a v1.1 pack the same arithmetic runs with **185 − K** INT8 layers and **K** protected ones;
+the total is `header + payload`, and every term is a deterministic function of the layer shapes
+and of the layers K selects.
+
+### 11.3 The all-INT8 pack
+
+Converting every one of the 185 candidates to ConvRot INT8 gives weights $5{,}081{,}923{,}584$ B
+(int8), channelwise scales $4 \times 1{,}433{,}728 = 5{,}734{,}912$ B and stamps
+$184 \times 67 + 1 \times 66 = 12{,}394$ B (the single 66-byte stamp is `video_embedder`, group
+size 64). With the norms (569,344 B) and the biases (200,704 B) the payload is 5,088,440,938 B and
+the pack carries $3 \times 185 + 177 + 16 = 748$ tensors. These are sums over the measured shapes
+of §4.2 and §4.5. They agree with the measured all-INT8 file of the reference geometry,
+5,088,552,570 B: the difference, 111,624 B, is the file header with its metadata string.
+
 For v1.1 the all-INT8 pack is the `--keep_sensitive 0` output of the converter (the input of
-`gen_reverse_int8.py`) and any K pack differs from it by the per-layer terms of §11.2.
+`gen_reverse_int8.py`), and any K pack differs from it by the per-layer terms of §11.2.
 
-### 11.4 Size identically from metadata
+### 11.4 The r100 pack, byte by byte
+
+Measured from the header of `OneObsession_BASE_v2_hswq_1off_r100.safetensors` (the pack of §10.1;
+the score log does not name its pack file, and this is the one file in the model directory whose
+name carries this checkpoint and K):
+
+| Component | Tensors | Bytes |
+|---|---|---|
+| INT8 weights (`q`, `int8`) | 85 | 2,331,770,880 |
+| Scales (`float32`, `[O, 1]`) | 85 | 2,716,160 |
+| Stamps (`uint8`) | 85 | 5,694 |
+| Reverted weights (`bfloat16` 90, `float16` 10) | 100 | 5,500,305,408 |
+| Norms (`float16`, 1-D) | 177 | 569,344 |
+| Biases (`float16`) | 16 | 200,704 |
+| **Payload total** | | **7,835,568,190** |
+| Header | | 76,864 |
+| Prefix | | 8 |
+| **File** | 548 | **7,835,645,062** |
+
+The columns sum to the file size with **0 B difference**. The 85 INT8 layers have
+$\sum O = 679{,}040$ and $\sum OK_{\text{in}} = 2{,}331{,}770{,}880$; the 100 reverted layers have
+$\sum O = 754{,}688$ and $\sum OK_{\text{in}} = 2{,}750{,}152{,}704$. The cost of the protection is
+the §11.2 formula over the 100 layers,
+$2{,}750{,}152{,}704 - 4 \times 754{,}688 - 6{,}700 = 2{,}747{,}127{,}252$ B, which is the r100
+payload minus the all-INT8 payload of §11.3.
+
+Where the 100 reverted layers sit, by module family:
+
+| Family | Reverted | INT8 | Total |
+|---|---|---|---|
+| `layers.N.proj.ffn_down` | 27 | 15 | 42 |
+| `layers.N.proj.qkv` | 23 | 19 | 42 |
+| `layers.N.proj.o` | 20 | 22 | 42 |
+| `layers.N.proj.ffn_up_gate` | 20 | 22 | 42 |
+| `text_embedder.blocks.*` | 7 | 3 | 10 |
+| `shared_block_modulation`, `video_head_modulation`, `time_embedding.0` | 3 | 0 | 3 |
+| `text_embedder.proj`, `time_embedding.2`, `video_embedder`, `final_linear_video` | 0 | 4 | 4 |
+| **Total** | **100** | **85** | **185** |
+
+The reverted set is where the measured ranking placed its 100 highest-impact layers; the impact
+values themselves are not recorded (§10.4).
+
+### 11.5 Size identically from metadata
 
 An independent check that uses only the saved file: sum the byte sizes of all tensors (the
 `safetensors` data offsets), add the header size parsed from the 8-byte little-endian header length
-prefix, and compare with the file size. The reference gave **0 B difference**; the same sum over a
-v1.1 pack's saved tensors must equal its file size by construction, and the tensor count must equal
-the source pack's count (the reverse builder only swaps tensor objects and deletes scale/stamp keys
-of reverted layers; it never adds a tensor type).
+prefix, and compare with the file size. The reference pack and the r100 pack both give **0 B
+difference** (§11.1, §11.4). The tensor count is the all-INT8 count of §11.3 minus two per
+reverted layer — the reverse builder replaces one tensor and deletes one scale and one stamp per
+reverted layer — so the r100 pack has $748 - 2 \times 100 = 548$ tensors (measured: 548).
 
 ---
 
@@ -1332,13 +1572,13 @@ ranking — not a constant of the method, not a number to copy from a table.
 - For the all-INT8 arm (K = 0) the recorded gate is also FAIL (§10.1: mean 0.90663, 4/25
   bifurcated). The reverse protection at K = 100 improves both summary numbers relative to the
   all-INT8 arm but does not meet the bifurcation rule at seed 9999999.
-- A new K is chosen by measurement, bottom-up: the smallest-K candidates are the smallest files,
-  so a K that passes is not beaten by a larger K on size unless the larger pack buys accuracy that
-  clears the gate's margin by a meaningful fraction — and the gate's rule is binary (mean ≥ 0.95
-  and 0/n bifurcated), so the decision procedure is: enumerate K from small to large from the same
-  `impact.json` and the same all-INT8 pack, run the gate on each, and adopt the first K whose gate
-  result is PASS with the bifurcation count zero; record the whole scanned curve (K, size, mean,
-  min, MSE, bifurcated, gate line) rather than a single chosen point.
+- A new K is chosen by measurement, bottom-up. Pack size grows with K (§11.2), so the smallest
+  passing K gives the smallest passing pack. The procedure is: from the same `impact.json` and the
+  same all-INT8 pack, build the K packs from small K to large, run the gate on each, and take the
+  smallest K whose gate line reads PASS (mean final cosine ≥ 0.95 and 0/n bifurcated); record the
+  whole scanned curve (K, size, mean, min, MSE, bifurcated, gate line) rather than a single chosen
+  point. A larger K is adopted only when its gain over the smallest passing pack is a meaningful
+  fraction of the gate's margin, $\text{gain}/(\text{mean} - 0.95)$.
 - The scan is cheap in the ranking dimension: the impact json is computed once (§5), the all-INT8
   pack once (§7), and each K is a `gen_reverse_int8.py` run over the same files. It is expensive in
   gate time (25 seeds × 25 steps per arm), which is the actual cost of the curve.
@@ -1359,8 +1599,8 @@ ranking — not a constant of the method, not a number to copy from a table.
   when the json names non-candidates. `k = 0` hits the refusal exit
   (`Error: 0 layers reverted; refusing to save an unchanged pack`); `k` above the number of
   ranked entries reverts all of them.
-- **`K ≤ 185`** is the meaningful range on this geometry: beyond 185 the pool/examples are
-  exhausted (the converter clamps with the WARN, the builder skips non-INT8 entries).
+- **`K ≤ 185`** is the meaningful range on this geometry: beyond 185 the pool is exhausted (the
+  converter clamps with the WARN, the builder skips non-INT8 entries).
 
 ---
 
@@ -1380,9 +1620,9 @@ ranking — not a constant of the method, not a number to copy from a table.
    `--fp16` must be the original bf16/fp16 base; the reverted tensors are copied from this file
    verbatim. The script has no shape or hash cross-check against the source pack — the caller
    enforces the identity.
-5. **Never pass a partial-coverage impact json as a full ranking.** If `--artifact`, `--protect_list`
-   or `--limit` narrowed the impact run, the missing layers have no entry and the converter counts
-   them in `no_impact` (never as zero impact); the ranking is only valid for the surface measured.
+5. **Never pass a partial-coverage impact json as a full ranking.** If `--artifact` or `--limit`
+   narrowed the impact run, the missing layers have no entry and the converter counts them in
+   `no_impact` (never as zero impact); the ranking is only valid for the surface measured.
 6. **Never leave an orphan scale, stamp or metadata entry.** After a revert, the reverted layer
    has no `.weight_scale`, no `.comfy_quant` and no `_quantization_metadata.layers` entry (all three
    key spellings are popped), and the counts `INT8 weights = scales = stamps = metadata entries`
@@ -1394,9 +1634,9 @@ ranking — not a constant of the method, not a number to copy from a table.
    per-channel scale (`convrot is only supported when per_channel is True`); `pack_channelwise`
    `[O, 1]` is the ConvRot scale form, and `--per_channel_int8` belongs to the plain branch.
 9. **Never use a stamp group size that differs from the divisor rule.** `convrot_groupsize` is
-   `convrot_group_size_for_features(in_features, preferred)` — the largest power of 4 ≤ preferred
-   dividing `in_features` — computed from `in_features`, never from output features and never
-   hand-set.
+   `convrot_group_size_for_features(in_features, preferred)`, the rule of §2.4 (with the default
+   256: the largest power of 4 not greater than 256 that divides `in_features`), computed from
+   `in_features`, never from output features and never hand-set.
 10. **Never quantize the protected layers again.** A protected/reverted layer is the source tensor
     (restored from the input `state_dict` in the one-pass form, read from the base in the builder),
     not a dequantized INT8 reconstruction and not a re-quantized approximate.
@@ -1407,8 +1647,9 @@ ranking — not a constant of the method, not a number to copy from a table.
     noise pictures; the decode must be looked at. The impact score is a relative MSE on latents and
     is not an image metric either.
 13. **Never change the sampling settings silently.** `steps`, `seeds`, `width`, `height`, `cfg`,
-    `sampler`, `scheduler` are recorded in the impact json and are the gate's own settings
-    (§9.3); a curve measured at other settings is not comparable to a gate measured at these.
+    `sampler`, `scheduler` are recorded in the impact json; the tool's defaults for steps,
+    resolution, cfg, sampler and scheduler are the gate's (§9.3), and its seeds are its own. A
+    curve measured at other settings is not comparable to a gate measured at these.
 14. **Never edit any file under `ComfyUI-master/` and never load a modified reference runtime.**
     The gate, the impact tool and the converter read the reference runtime; the pack's
     evidence is produced against it.
@@ -1420,14 +1661,18 @@ ranking — not a constant of the method, not a number to copy from a table.
 17. **Never alter the on-disk format for v1.1.** `format_version` is `"1.0"`, the metadata shape
     and stamp JSON are the §8.1 layouts; v1.1 differs only in which layers are reverted.
 18. **Never state an unmeasured number as measured.** In this document the measured real-model
-    surface of v1.1 is §10.1–10.2; §10.3 is synthetic mechanics; §11.3 is a projection. Keep those
-    labels with the numbers.
+    trajectory numbers of v1.1 are §10.1–10.2, the measured pack is §11.4 (and the reference pack
+    of §4.2, §11.1), §10.3 is synthetic mechanics, and §11.3 is a sum over measured shapes checked
+    against one measured file. Keep those labels with the numbers.
 19. **Never tune K by re-running the impact per K.** The impact is K-independent (one ranking, one
     json per checkpoint); K only selects a prefix of the descending order. Re-measuring the ranking
     per K would waste GPU time and produce K-dependent orderings that are not comparable.
 20. **Never drop a layer from the candidate surface silently.** The converter restricts the
     reversion pool to layers it actually converted (`converted_module_keys`, printing `pool=…`);
     a layer the converter did not convert is not "reverted" and must not be counted in K's effect.
+21. **Never call the last record the sampler's output.** `xs[-1]` is the latent that enters the
+    last step, not the tensor `sample` returns (§2.6); the gate's "final" cosine and MSE are taken
+    on that record, and the `@step N` of a bifurcation is a record index counted from 0 (§9.1).
 
 ---
 
@@ -1438,14 +1683,14 @@ ranking — not a constant of the method, not a number to copy from a table.
 | Formula | Expression | Code |
 |---|---|---|
 | Hadamard | $H_{4^k}=h_4^{\otimes k}$, $H \leftarrow H/\sqrt{n}$ | `build_hadamard` — `diag_impact.py:293`; `hswq_convrot_int8_moss_v1.1.py:194` |
-| Group size | largest $4^j \le \text{preferred}$ dividing $n$ | `convrot_group_size_for_features` — `diag_impact.py:281`; `v1.1.py:227` |
-| Rotation | $W_{\text{rot}} = W H^\top$ group-wise | `rotate_weight` — `diag_impact.py:315`; `v1.1.py:241` (Conv2d `:257`) |
-| Un-rotation | $unrotate(dq_{\text{rot}}) = dq_{\text{rot}} H$ | `_unrotate` — `diag_impact.py:359` |
+| Group size | first of $\text{preferred}, \text{preferred}/4, \dots \ge 4$ that is a power of 4 and divides $n$ (§2.4) | `convrot_group_size_for_features` — `diag_impact.py:281`; `v1.1.py:227` |
+| Rotation | $W_{\text{rot}} = W H_g^\top$ group-wise | `rotate_weight` — `diag_impact.py:315`; `v1.1.py:241` (Conv2d `:257`) |
+| Un-rotation | $unrotate(dq_{\text{rot}}) = dq_{\text{rot}}\,H_g$ | `_unrotate` — `diag_impact.py:359` |
 | Channelwise quant | $s_o = \max(\max_k\lvert W_{o,k}\rvert,10^{-6})/127$, $q_o = \operatorname{clamp}(\operatorname{round}(W_o/s_o),\pm127)$ | `quantize_int8_channelwise` — `diag_impact.py:325`; `pack_channelwise` — `v1.1.py:322` |
 | Tensorwise quant | $s=\max(\max\lvert W\rvert,10^{-6})/127$, $q=\operatorname{clamp}(\operatorname{round}(W/s),\pm127)$ | `pack_tensorwise` — `v1.1.py:313` |
-| Probe weight | $W_q = (\operatorname{dequant}(\operatorname{INT8}(W H^\top)))\,H$, cast to $W$'s dtype before injection | `convrot_int8_quant_error` — `diag_impact.py:335`, called `:659`, cast `:663` |
+| Probe weight | $W_q = (\operatorname{dequant}(\operatorname{INT8}(W H_g^\top)))\,H_g$, rounded to $W$'s storage dtype before injection | `convrot_int8_quant_error` — `diag_impact.py:335`, called `:659`, rounded `:663` |
 | Relative MSE | $\mathrm{relMSE}(a,b)=\sum(a-b)^2/\sum b^2$ over `(batch, -1)` | `rel_mse` — `diag_impact.py:459` |
-| Per-layer impact | mean over $T$ recorded steps and $\lvert S\rvert$ seeds of $\mathrm{relMSE}(x_t^{(l)}, x_t^{\text{ref}})$ | loop `diag_impact.py:669–677`; mean `:711–714` |
+| Per-layer impact | mean over $T$ records and $\lvert S\rvert$ seeds of $\mathrm{relMSE}(r_t^{(l)}, r_t^{\text{ref}})$ (§2.6) | loop `diag_impact.py:669–677`; mean `:711–714` |
 | Aggregate stats | population std, max, p95 index $\operatorname{round}(0.95(n-1))$ | `diag_impact.py:705–722` |
 | Rank per seed | ascending position (1 = safest) for complete layers | `diag_impact.py:724–728` |
 | Spearman | Pearson of average ranks | `_rank_average` `:680`, `_spearman` `:694`, pairs `:730–746` |
@@ -1453,6 +1698,7 @@ ranking — not a constant of the method, not a number to copy from a table.
 | Revert (builder) | `sd[wk] = base.get_tensor(wk_base)`, del scale/stamp, pop metadata, restore bias | `gen_reverse_int8.py:131–145` |
 | Revert (one-pass) | `new_state_dict[rk] = state_dict[rk]`, del scale/stamp, pop metadata, drop pending delta | `v1.1.py:1079–1097` |
 | Bias delta store | `bias_corr_pending[module_key] = (-delta).float().cpu()` (after rotating $\mu_x$) | `v1.1.py:1051–1075` |
+| Card 1 bias delta | $\Delta b = -(W_q - W)\mu_x = -(dq_{\text{rot}} - W_{\text{rot}})\,H_g\mu_x$ | `compute_int8_bias_delta` — `v1.1.py:174`; rotated mean `:1063–1069` |
 | Stamp | `_encode_comfy_quant`: uint8 of compact JSON | `v1.1.py:276–280` |
 | Metadata | `{"format_version": "1.0", "layers": quant_meta_layers}` | `v1.1.py:1171–1175` |
 | Gate | mean final cos ≥ 0.95 and 0/n bifurcated | `benchmark/moss_int8_traj_compare.py:502–546` |
@@ -1469,8 +1715,8 @@ ranking — not a constant of the method, not a number to copy from a table.
 | 293 | `build_hadamard` | Order-4 Kronecker matrix, normalized, cached nowhere (recomputed per call). |
 | 315 | `rotate_weight` | $W H^\top$ per group, `float32` matrix on `w.device`. |
 | 325 | `quantize_int8_channelwise` | Per-out-channel INT8 quantizer of the probe. |
-| 335 | `convrot_int8_quant_error` | $W_q = dq_{\text{rot}} H$ (None if no group / not 2-D). |
-| 359 | `_unrotate` | $dq_{\text{rot}} H$ per group. |
+| 335 | `convrot_int8_quant_error` | $W_q = dq_{\text{rot}} H_g$ (None if no group / not 2-D). |
+| 359 | `_unrotate` | $dq_{\text{rot}} H_g$ per group. |
 | 372 | `load_moss_clip_and_encode` | Qwen3.5-9B CLIP on CPU, encode, CPU offload, unload. |
 | 417 | `make_latent` | `[1, 128, H/16, W/16]` zeros → `fix_empty_latent_channels`. |
 | 429 | `run_trajectory` | `prepare_noise` + `comfy.sample.sample` + per-step CPU callback capture. |
@@ -1519,7 +1765,7 @@ ranking — not a constant of the method, not a number to copy from a table.
 | 687 | `run_card1_calib` | DualMonitor forward-hook calibration (Card 1 only). |
 | 841 | `convert_to_int8` | The conversion, guard matrix, reversion, bias application, save. |
 | 886–915 | guards | §7.3 guard matrix. |
-| 1034–1049 | quant branches + write | Plain / ConvRot branches; `weight_dq`, scale, stamp, metadata, pool append. |
+| 1009–1049 | quant branches + write | Plain / ConvRot branches; `weight_dq`, scale, stamp, metadata, pool append. |
 | 1051–1075 | bias pending | Rotated-mean delta stored per module (`.float().cpu()`). |
 | 1079–1097 | `_revert_to_original` | In-memory source tensor restore; scale/stamp/metadata/pending removal. |
 | 1099–1140 | `keep_sensitive` block | Rank from json descending; revert top `n_ks`; WARN if short. |
@@ -1553,7 +1799,7 @@ that step.
    `python moss/hswq_convrot_int8_moss_v1.1.py --model <base_fp16> --output <name>_convrot_int8_all.safetensors`
    (`--keep_sensitive` defaults to 0; an `--impact` given with 0 prints `nothing is protected`).
    Check the closing prints: `Converted layers: 185, Kept (other): …`,
-   `ConvRot Linear: 153, ConvRot Conv2d: 0, plain INT8 (no eligible group size): 0` for the
+   `ConvRot Linear: 185, ConvRot Conv2d: 0, plain INT8 (no eligible group size): 0` for the
    reference geometry, `Reverse protect keep_sensitive: 0`. This file is the input of step 4.
 4. **Build the K pack — one of two routes.**
    - *Two-stage*: `python moss/gen_reverse_int8.py <K> <name>_hswq_convrot_int8_s<K>.safetensors <all_int8_pack> impact/impact_<stem>.json --out-dir <dir> --fp16 <base_fp16>`.
@@ -1567,20 +1813,22 @@ that step.
 5. **Verify the artifact identities (§8.3) on the saved file.** Count tensors: `int8` `.weight`s,
    `weight_scale`s, `comfy_quant`s and `_quantization_metadata.layers` keys must all equal
    `185 − K`; decode each stamp and check `convrot: true` with the divisor-rule `convrot_groupsize`;
-   check every reverted layer is `bfloat16` with no scale/stamp and absent from `layers`; check the
-   byte sum (§11.4) equals the file size; check no orphan key exists for a reverted layer.
-6. **Run the gate.** `python benchmark/moss_int8_traj_compare.py` on the base and the pack with
-   `--steps 25 --width 1024 --height 1024 --cfg 1.0 --sampler euler --scheduler simple` and the
-   seed list the record will state; read the printed `GATE: mean >= 0.95 AND 0/25 bifurcated -> …`
-   line, the `final-cosine: min=… mean=… max=…` line, `same-image seeds`, `bifurcated seeds` and
-   `avg wall/seed`.
+   check every reverted layer is in its base checkpoint's dtype with no scale/stamp and absent from
+   `layers`; check the byte sum (§11.5) equals the file size; check no orphan key exists for a
+   reverted layer.
+6. **Run the gate.**
+   `python benchmark/moss_int8_traj_compare.py --fp16 "<base_fp16>" --int8 "<pack>" --clip_path "<qwen3.5-9b pack>" --comfy_path "<ComfyUI root>" --steps 25 --width 1024 --height 1024 --cfg 1.0 --sampler euler --scheduler simple --seeds "<seed list>"`
+   (steps, resolution, cfg, sampler and scheduler are the script's defaults); read the printed
+   `GATE: mean >= 0.95 AND 0/25 bifurcated -> …` line, the `final-cosine: min=… mean=… max=…` line,
+   `same-image seeds`, `bifurcated seeds` and `avg wall/seed`.
 7. **Record the arm.** In the benchmark report add one arm with its label (`r<K>` for the v1.1
    reverse at K), its per-seed rows and summary (mean/min/max, mean final-mse, same-image,
-   drifted, bifurcated with seeds and steps, GATE line, wall), its K and, if measured, its file
-   size. Do not mix r-arm rows with s-arm rows; the label table of the benchmark report defines
-   both.
-8. **Look at the pictures.** Decode the final latents with the VAE and inspect the resulting
-   images directly; a cosine value — high or low — is not a statement about the picture. If a
+   drifted, bifurcated with seeds and steps, GATE line, wall), its K and its measured file size.
+   Do not mix r-arm rows with s-arm rows; the label table of the benchmark report defines both.
+8. **Look at the pictures.** Decode the sampler's output latents with the VAE and inspect the
+   resulting images directly; a cosine value — high or low — is not a statement about the picture.
+   (The decoded latent is the tensor `sample` returns, one Euler update later than the last record
+   the cosine is taken on, §2.6.) If a
    quality judgement is recorded, it is recorded from the decoded images and kept separate from the
    trajectory numbers.
 9. **The scan for another K** repeats steps 4–7 from the same step-2 json and step-3 pack, from
