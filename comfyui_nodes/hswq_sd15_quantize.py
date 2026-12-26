@@ -73,6 +73,23 @@ def _model_base_path(model) -> str:
     return ""
 
 
+def _clip_base_path(clip) -> str:
+    """Checkpoint path of a connected CLIP object, as recorded by the CLIP loader."""
+    try:
+        patcher = getattr(clip, "patcher", None)
+        cpi = getattr(patcher, "cached_patcher_init", None) if patcher is not None else None
+        if cpi:
+            args = cpi[1]
+            first = args[0] if isinstance(args, (tuple, list)) and args else None
+            if isinstance(first, (list, tuple)) and first and isinstance(first[0], str):
+                return first[0]
+            if isinstance(first, str):
+                return first
+    except Exception:
+        pass
+    return ""
+
+
 def _output_dir() -> str:
     try:
         import folder_paths
@@ -290,14 +307,6 @@ class HSWQQuantize:
                         "tooltip": "SDXL: K lowest-impact layers -> INT8. SD1.5: top-K highest-impact layers to protect in FP16 (production: 80).",
                     },
                 ),
-                "moss_clip_path": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "multiline": False,
-                        "tooltip": "MOSS-Image only: path to Qwen3.5-9B (CLIPType.MOSS_IMAGE) .safetensors for --clip_path (needed for the 25-seed gate).",
-                    },
-                ),
             },
         }
 
@@ -330,7 +339,6 @@ class HSWQQuantize:
         input_checkpoint="",
         impact_json="",
         k_layers=60,
-        moss_clip_path="",
         **kwargs,
     ):
         # Family separation: branch directly on model_type pulldown.
@@ -343,7 +351,7 @@ class HSWQQuantize:
                 input_checkpoint,
                 impact_json,
                 k_layers,
-                moss_clip_path,
+                clip,
             )
         if model_type == "SDXL":
             return self._quantize_sdxl(
@@ -677,7 +685,7 @@ class HSWQQuantize:
         input_checkpoint,
         impact_json,
         k_layers,
-        moss_clip_path,
+        clip,
     ):
         base_path = (input_checkpoint or "").strip()
         if not base_path:
@@ -723,11 +731,12 @@ class HSWQQuantize:
                     "moss_perturbation=w8a8."
                 )
 
-        clip_path = (moss_clip_path or "").strip().strip('"')
+        clip_path = _clip_base_path(clip) if run_benchmark else ""
         if run_benchmark and (not clip_path or not os.path.isfile(clip_path)):
             raise ValueError(
-                "MOSS-Image 25-seed gate requires moss_clip_path (Qwen3.5-9B .safetensors). "
-                f"Got: {clip_path!r}"
+                "MOSS-Image 25-seed gate requires the clip input connected to a "
+                "Qwen3.5-9B (CLIPType.MOSS_IMAGE) CLIP loader. "
+                f"Could not resolve a path from clip: {clip_path!r}"
             )
         comfy_root = os.path.join(_REPO_ROOT, _COMFY_PATH)
         if not os.path.isdir(os.path.join(comfy_root, "comfy")):

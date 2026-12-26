@@ -69,7 +69,7 @@ Output: <repo>/impact/impact_<model>.json for SDXL,
 Outputs: impact_json (STRING), report (STRING)
 MOSS-Image branch (separate path, SDXL / SD1.5 untouched):
   runs moss/diag_impact_v2.py in a child process with --clip_path <Qwen3.5-9B>
-  and --perturbation w8a8 (weight + activation INT8 trajectory impact).
+  and --perturbation w8a8 fixed (weight + activation INT8 trajectory impact).
 """
 from __future__ import annotations
 
@@ -169,6 +169,23 @@ def _alloc_conf_for_child(env: dict) -> None:
         env["PYTORCH_CUDA_ALLOC_CONF"] = kept
 
 
+def _clip_base_path(clip) -> str:
+    """Checkpoint path of a connected CLIP object, as recorded by the CLIP loader."""
+    try:
+        patcher = getattr(clip, "patcher", None)
+        cpi = getattr(patcher, "cached_patcher_init", None) if patcher is not None else None
+        if cpi:
+            args = cpi[1]
+            first = args[0] if isinstance(args, (tuple, list)) and args else None
+            if isinstance(first, (list, tuple)) and first and isinstance(first[0], str):
+                return first[0]
+            if isinstance(first, str):
+                return first
+    except Exception:
+        pass
+    return ""
+
+
 def _model_base_path(model) -> str:
     """Checkpoint path of a loaded MODEL, as recorded by the loader."""
     try:
@@ -252,21 +269,6 @@ class HSWQDiagImpact:
             },
             "optional": {
                 "clip": ("CLIP",),
-                "moss_clip_path": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "multiline": False,
-                        "tooltip": "MOSS-Image only: path to Qwen3.5-9B (CLIPType.MOSS_IMAGE) .safetensors (--clip_path).",
-                    },
-                ),
-                "moss_perturbation": (
-                    ["w8a8", "weight_only"],
-                    {
-                        "default": "w8a8",
-                        "tooltip": "MOSS-Image only: diag_impact_v2.py --perturbation (w8a8 = weight + activation INT8).",
-                    },
-                ),
             },
         }
 
@@ -278,12 +280,11 @@ class HSWQDiagImpact:
     OUTPUT_NODE = False
 
     def measure(self, model, model_type, steps, seed, width, height, cfg, sampler,
-                scheduler, prompt, negative, group_size, clip=None,
-                moss_clip_path="", moss_perturbation="w8a8"):
+                scheduler, prompt, negative, group_size, clip=None):
         if model_type == "MOSS-Image":
             return self._measure_moss_image(
                 model, steps, seed, width, height, cfg, sampler, scheduler,
-                prompt, negative, group_size, moss_clip_path, moss_perturbation,
+                prompt, negative, group_size, clip,
             )
         if model_type not in MODEL_TYPES:
             raise ValueError(f"model_type must be one of {MODEL_TYPES}, got {model_type!r}")
@@ -395,8 +396,7 @@ class HSWQDiagImpact:
     # MOSS-Image branch (separate from SD1.5 / SDXL): runs moss/diag_impact_v2.py
     # ------------------------------------------------------------------
     def _measure_moss_image(self, model, steps, seed, width, height, cfg, sampler,
-                            scheduler, prompt, negative, group_size,
-                            moss_clip_path, moss_perturbation):
+                            scheduler, prompt, negative, group_size, clip):
         script = os.path.join(_REPO_ROOT, _MOSS_SCRIPT)
         if not os.path.isfile(script):
             raise FileNotFoundError(f"toolkit file missing: {script}")
@@ -407,11 +407,11 @@ class HSWQDiagImpact:
                 "MOSS-Image model: cannot resolve the checkpoint path of the MODEL input "
                 f"(load the base checkpoint with a checkpoint loader). Got: {base_path!r}"
             )
-        clip_path = (moss_clip_path or "").strip().strip('"')
+        clip_path = _clip_base_path(clip)
         if not clip_path or not os.path.isfile(clip_path):
             raise ValueError(
-                "MOSS-Image requires moss_clip_path pointing to a Qwen3.5-9B "
-                f"(CLIPType.MOSS_IMAGE) .safetensors file. Got: {clip_path!r}"
+                "MOSS-Image requires the clip input connected to a Qwen3.5-9B "
+                f"(CLIPType.MOSS_IMAGE) CLIP loader. Could not resolve a path from clip: {clip_path!r}"
             )
         comfy_path = os.path.join(_REPO_ROOT, _COMFY_PATH)
         if not os.path.isdir(os.path.join(comfy_path, "comfy")):
@@ -474,7 +474,7 @@ class HSWQDiagImpact:
             "--prompt", str(prompt),
             "--negative", str(negative),
             "--groupsize", str(int(group_size)),
-            "--perturbation", str(moss_perturbation),
+            "--perturbation", "w8a8",
         ]
 
         env = dict(os.environ)
