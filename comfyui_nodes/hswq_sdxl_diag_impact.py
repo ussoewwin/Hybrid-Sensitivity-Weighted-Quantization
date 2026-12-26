@@ -67,6 +67,9 @@ Output: <repo>/impact/impact_<model>.json for SDXL,
         (both repo-relative; the SD1.5 name is that script's own default, which
         is what the SD1.5 quantize node and every existing SD1.5 file use)
 Outputs: impact_json (STRING), report (STRING)
+MOSS-Image branch (separate path, SDXL / SD1.5 untouched):
+  runs moss/diag_impact_v2.py in a child process with --clip_path <Qwen3.5-9B>
+  and --perturbation w8a8 (weight + activation INT8 trajectory impact).
 """
 from __future__ import annotations
 
@@ -82,7 +85,9 @@ _IMPACT_DIR = os.path.join(_REPO_ROOT, "impact")  # the impact.json location is 
 
 _DEFAULT_PROMPT = "masterpiece, best quality, 1girl, solo, standing, simple background"
 
-MODEL_TYPES = ["SDXL", "SD1.5"]
+MODEL_TYPES = ["SDXL", "SD1.5", "MOSS-Image"]
+# MOSS-Image branch (fully separate from SDXL / SD1.5): runs moss/diag_impact_v2.py
+_MOSS_SCRIPT = os.path.join("moss", "diag_impact_v2.py")
 
 # Documented fixed values of the SDXL Step 1 command.
 _DIAG_SCRIPT = os.path.join("sdxl", "diag_impact_sdxl.py")
@@ -247,6 +252,21 @@ class HSWQDiagImpact:
             },
             "optional": {
                 "clip": ("CLIP",),
+                "moss_clip_path": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": False,
+                        "tooltip": "MOSS-Image only: path to Qwen3.5-9B (CLIPType.MOSS_IMAGE) .safetensors (--clip_path).",
+                    },
+                ),
+                "moss_perturbation": (
+                    ["w8a8", "weight_only"],
+                    {
+                        "default": "w8a8",
+                        "tooltip": "MOSS-Image only: diag_impact_v2.py --perturbation (w8a8 = weight + activation INT8).",
+                    },
+                ),
             },
         }
 
@@ -258,7 +278,13 @@ class HSWQDiagImpact:
     OUTPUT_NODE = False
 
     def measure(self, model, model_type, steps, seed, width, height, cfg, sampler,
-                scheduler, prompt, negative, group_size, clip=None):
+                scheduler, prompt, negative, group_size, clip=None,
+                moss_clip_path="", moss_perturbation="w8a8"):
+        if model_type == "MOSS-Image":
+            return self._measure_moss_image(
+                model, steps, seed, width, height, cfg, sampler, scheduler,
+                prompt, negative, group_size, moss_clip_path, moss_perturbation,
+            )
         if model_type not in MODEL_TYPES:
             raise ValueError(f"model_type must be one of {MODEL_TYPES}, got {model_type!r}")
 
@@ -363,6 +389,125 @@ class HSWQDiagImpact:
             )
 
         print(f"[HSWQ SDXL diag] done: {out_path}", flush=True)
+        return (out_path, "\n".join(lines[-40:]))
+
+    # ------------------------------------------------------------------
+    # MOSS-Image branch (separate from SD1.5 / SDXL): runs moss/diag_impact_v2.py
+    # ------------------------------------------------------------------
+    def _measure_moss_image(self, model, steps, seed, width, height, cfg, sampler,
+                            scheduler, prompt, negative, group_size,
+                            moss_clip_path, moss_perturbation):
+        script = os.path.join(_REPO_ROOT, _MOSS_SCRIPT)
+        if not os.path.isfile(script):
+            raise FileNotFoundError(f"toolkit file missing: {script}")
+
+        base_path = _model_base_path(model)
+        if not base_path or not os.path.isfile(base_path):
+            raise ValueError(
+                "MOSS-Image model: cannot resolve the checkpoint path of the MODEL input "
+                f"(load the base checkpoint with a checkpoint loader). Got: {base_path!r}"
+            )
+        clip_path = (moss_clip_path or "").strip().strip('"')
+        if not clip_path or not os.path.isfile(clip_path):
+            raise ValueError(
+                "MOSS-Image requires moss_clip_path pointing to a Qwen3.5-9B "
+                f"(CLIPType.MOSS_IMAGE) .safetensors file. Got: {clip_path!r}"
+            )
+        comfy_path = os.path.join(_REPO_ROOT, _COMFY_PATH)
+        if not os.path.isdir(os.path.join(comfy_path, "comfy")):
+            raise ValueError(f"ComfyUI-master root is missing (no comfy/ inside): {comfy_path!r}")
+
+        out_path = _resolve_output_path(base_path, "MOSS-Image")
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+
+        # Free this process's models before the child loads its own copy (same policy as SDXL).
+        try:
+            import gc
+            import comfy.model_management as mm
+            import torch
+
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            for fn_name in ("cleanup_models", "cleanup_models_gc", "unload_all_models"):
+                fn = getattr(mm, fn_name, None)
+                if callable(fn):
+                    try:
+                        fn()
+                    except Exception as e:
+                        print(f"[HSWQ MOSS-Image diag] WARN: {fn_name}: {e}", flush=True)
+            free_memory = getattr(mm, "free_memory", None)
+            if callable(free_memory):
+                try:
+                    free_memory(1e30, mm.get_torch_device())
+                except TypeError:
+                    try:
+                        free_memory(1e30)
+                    except Exception as e:
+                        print(f"[HSWQ MOSS-Image diag] WARN: free_memory: {e}", flush=True)
+                except Exception as e:
+                    print(f"[HSWQ MOSS-Image diag] WARN: free_memory: {e}", flush=True)
+            if callable(getattr(mm, "soft_empty_cache", None)):
+                mm.soft_empty_cache()
+            gc.collect()
+            if torch.cuda.is_available():
+                print(
+                    f"[HSWQ MOSS-Image diag] pre-run VRAM: "
+                    f"{torch.cuda.memory_allocated() / 2**30:.2f} GiB allocated, "
+                    f"{torch.cuda.memory_reserved() / 2**30:.2f} GiB reserved",
+                    flush=True,
+                )
+        except Exception as e:
+            print(f"[HSWQ MOSS-Image diag] WARN: could not free models before run: {e}", flush=True)
+
+        cmd = [
+            sys.executable, script, base_path, out_path,
+            "--clip_path", clip_path,
+            "--comfy_path", _COMFY_PATH,
+            "--steps", str(int(steps)),
+            "--seed", str(int(seed)),
+            "--width", str(int(width)),
+            "--height", str(int(height)),
+            "--cfg", str(float(cfg)),
+            "--sampler", str(sampler),
+            "--scheduler", str(scheduler),
+            "--prompt", str(prompt),
+            "--negative", str(negative),
+            "--groupsize", str(int(group_size)),
+            "--perturbation", str(moss_perturbation),
+        ]
+
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        _alloc_conf_for_child(env)
+
+        print("[HSWQ MOSS-Image diag] " + " ".join(cmd), flush=True)
+        lines = []
+        proc = subprocess.Popen(
+            cmd, cwd=_REPO_ROOT, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", bufsize=1,
+        )
+        try:
+            for line in proc.stdout:
+                line = line.rstrip("\n")
+                lines.append(line)
+                print("  " + line, flush=True)
+            proc.wait()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"MOSS-Image diag command failed (exit {proc.returncode}). Last output:\n"
+                + "\n".join(lines[-40:])
+            )
+        if not os.path.isfile(out_path):
+            raise RuntimeError(f"MOSS-Image diag finished but wrote no file: {out_path}")
+
+        print(f"[HSWQ MOSS-Image diag] done: {out_path}", flush=True)
         return (out_path, "\n".join(lines[-40:]))
 
     def _measure_sd15(self, base_path, out_path, steps):

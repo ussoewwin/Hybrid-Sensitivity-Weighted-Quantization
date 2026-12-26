@@ -12,6 +12,10 @@ Two fully separated branches, selected by ``model_type``:
 The engines run unchanged as child processes of this repository's own toolkit, so the
 result is identical to running them by hand. Freeing live VRAM models prior to execution
 ensures clean calibration and deterministic 25-seed trajectory benchmarking.
+* **MOSS-Image** - `moss/hswq_convrot_int8_moss_v1.2.py` (v1.2: W8A8 trajectory-impact
+  reverse ranking — `--impact <diag_impact_v2.py json> --keep_sensitive K` reverts the
+  K highest-impact layers to their source bf16/fp16 dtype; `run_benchmark` runs
+  `benchmark/moss_int8_traj_compare.py`). Separate branch; SD1.5/SDXL untouched.
 """
 from __future__ import annotations
 
@@ -33,6 +37,8 @@ _SDXL_TRAJ_GATE = os.path.join("benchmark", "sdxl_int8_traj_compare.py")
 _COMFY_PATH = "ComfyUI-master"
 _DEFAULT_CALIB_FILE = os.path.join("sample", "calibration_prompts_128.txt")
 _IMPACT_DIR = os.path.join(_REPO_ROOT, "impact")
+_MOSS_V12_SCRIPT = os.path.join("moss", "hswq_convrot_int8_moss_v1.2.py")
+_MOSS_TRAJ_GATE = os.path.join("benchmark", "moss_int8_traj_compare.py")
 
 
 def _alloc_conf_for_child(env: dict) -> None:
@@ -186,7 +192,7 @@ class HSWQQuantize:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "model_type": (["SD1.5", "SDXL"], {"default": "SD1.5"}),
+                "model_type": (["SD1.5", "SDXL", "MOSS-Image"], {"default": "SD1.5"}),
                 "model": ("MODEL",),
                 "clip": ("CLIP",),
                 "output_path": ("STRING", {"default": "", "multiline": False}),
@@ -284,6 +290,14 @@ class HSWQQuantize:
                         "tooltip": "SDXL: K lowest-impact layers -> INT8. SD1.5: top-K highest-impact layers to protect in FP16 (production: 80).",
                     },
                 ),
+                "moss_clip_path": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": False,
+                        "tooltip": "MOSS-Image only: path to Qwen3.5-9B (CLIPType.MOSS_IMAGE) .safetensors for --clip_path (needed for the 25-seed gate).",
+                    },
+                ),
             },
         }
 
@@ -316,9 +330,21 @@ class HSWQQuantize:
         input_checkpoint="",
         impact_json="",
         k_layers=60,
+        moss_clip_path="",
         **kwargs,
     ):
         # Family separation: branch directly on model_type pulldown.
+        if model_type == "MOSS-Image":
+            return self._quantize_moss_image(
+                model,
+                output_path,
+                group_size,
+                run_benchmark,
+                input_checkpoint,
+                impact_json,
+                k_layers,
+                moss_clip_path,
+            )
         if model_type == "SDXL":
             return self._quantize_sdxl(
                 model,
@@ -636,6 +662,135 @@ class HSWQQuantize:
             lines += self._run_child(cmd_gate, env)
 
         print(f"[HSWQ SDXL Quantize] Completed: {output_path}", flush=True)
+        report = "\n".join(lines[-60:])
+        return (output_path, report)
+
+    # ------------------------------------------------------------------
+    # MOSS-Image branch (separate from SD1.5 / SDXL): v1.2 converter + gate
+    # ------------------------------------------------------------------
+    def _quantize_moss_image(
+        self,
+        model,
+        output_path,
+        group_size,
+        run_benchmark,
+        input_checkpoint,
+        impact_json,
+        k_layers,
+        moss_clip_path,
+    ):
+        base_path = (input_checkpoint or "").strip()
+        if not base_path:
+            base_path = _model_base_path(model)
+        if not base_path or not os.path.isfile(base_path):
+            raise ValueError(
+                "MOSS-Image model: cannot resolve the base checkpoint path. "
+                "Load it with a checkpoint loader or set input_checkpoint. "
+                f"Got: {base_path!r}"
+            )
+
+        script_path = os.path.join(_REPO_ROOT, _MOSS_V12_SCRIPT)
+        if not os.path.isfile(script_path):
+            raise FileNotFoundError(f"HSWQ MOSS-Image v1.2 converter not found: {script_path}")
+
+        group_size = int(group_size)
+        if not _is_power_of_4(group_size):
+            raise ValueError(f"group_size must be a power of 4 (>=4), got {group_size}")
+
+        keep_sensitive = int(k_layers)
+        if keep_sensitive < 0:
+            raise ValueError(f"k_layers (--keep_sensitive) must be >= 0, got {keep_sensitive}")
+
+        imp = (impact_json or "").strip().strip('"')
+        if keep_sensitive > 0:
+            if not imp:
+                stem = os.path.splitext(os.path.basename(base_path))[0]
+                candidate = os.path.join(_REPO_ROOT, "impact", f"impact_{stem}.json")
+                imp = candidate if os.path.isfile(candidate) else ""
+            if not imp or not os.path.isfile(imp):
+                raise ValueError(
+                    "MOSS-Image requires impact_json from the HSWQ Diag Impact node "
+                    "(MOSS-Image / diag_impact_v2.py) when k_layers > 0. "
+                    f"Got: {impact_json!r}"
+                )
+            with open(imp, encoding="utf-8") as f:
+                imp_payload = json.load(f)
+            if imp_payload.get("perturbation") != "w8a8":
+                raise ValueError(
+                    f"MOSS-Image v1.2 requires a W8A8 impact json (perturbation='w8a8'), "
+                    f"got perturbation={imp_payload.get('perturbation')!r} in {imp}. "
+                    "Run the Diag Impact node with model_type=MOSS-Image and "
+                    "moss_perturbation=w8a8."
+                )
+
+        clip_path = (moss_clip_path or "").strip().strip('"')
+        if run_benchmark and (not clip_path or not os.path.isfile(clip_path)):
+            raise ValueError(
+                "MOSS-Image 25-seed gate requires moss_clip_path (Qwen3.5-9B .safetensors). "
+                f"Got: {clip_path!r}"
+            )
+        comfy_root = os.path.join(_REPO_ROOT, _COMFY_PATH)
+        if not os.path.isdir(os.path.join(comfy_root, "comfy")):
+            raise ValueError(f"ComfyUI-master root is missing (no comfy/ inside): {comfy_root!r}")
+
+        original_stem = os.path.splitext(os.path.basename(base_path))[0]
+        default_name = (
+            f"{original_stem}_hswq_v12_s{keep_sensitive}_convrot_int8.safetensors"
+            if keep_sensitive > 0
+            else f"{original_stem}_all_int8_convrot_int8.safetensors"
+        )
+        output_path = (output_path or "").strip().strip('"')
+        if not output_path:
+            output_path = os.path.join(_output_dir(), default_name)
+        output_path = os.path.abspath(output_path)
+        if os.path.isdir(output_path):
+            output_path = os.path.join(output_path, default_name)
+        out_dir = os.path.dirname(output_path)
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+
+        _free_vram_before_run()
+
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        _alloc_conf_for_child(env)
+
+        cmd = [
+            sys.executable,
+            script_path,
+            "--model", base_path,
+            "--output", output_path,
+            "--group_size", str(group_size),
+            "--keep_sensitive", str(keep_sensitive),
+        ]
+        if keep_sensitive > 0:
+            cmd += ["--impact", imp]
+
+        print("[HSWQ MOSS-Image Quantize] " + " ".join(cmd), flush=True)
+        lines = self._run_child(cmd, env)
+        if not os.path.isfile(output_path):
+            raise RuntimeError(
+                "MOSS-Image v1.2 conversion finished but the output file was not written: "
+                f"{output_path}\nOutput tail:\n" + "\n".join(lines[-40:])
+            )
+
+        if run_benchmark:
+            gate = os.path.join(_REPO_ROOT, _MOSS_TRAJ_GATE)
+            if not os.path.isfile(gate):
+                raise FileNotFoundError(f"MOSS-Image trajectory gate not found: {gate}")
+            cmd_gate = [
+                sys.executable,
+                gate,
+                "--fp16", base_path,
+                "--int8", output_path,
+                "--clip_path", clip_path,
+                "--comfy_path", comfy_root,
+            ]
+            print("[HSWQ MOSS-Image Bench] " + " ".join(cmd_gate), flush=True)
+            lines += self._run_child(cmd_gate, env)
+
+        print(f"[HSWQ MOSS-Image Quantize] Completed: {output_path}", flush=True)
         report = "\n".join(lines[-60:])
         return (output_path, report)
 
