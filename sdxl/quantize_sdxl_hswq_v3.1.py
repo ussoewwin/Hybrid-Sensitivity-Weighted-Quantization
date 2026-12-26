@@ -355,6 +355,29 @@ def encode_comfy_quant(config: dict):
     )
 
 
+# ---------------------------------------------------------------------------
+# SDXL CLIP FP16 protection rule (model-independent; measured across
+# waiIllustrious / waiREALCN / animemix / bluePencil). Protected Linear weights
+# stay FP16; the rest of the CLIP is FULL ConvRot INT8. Keys are pack-space
+# (conditioner.embedders.*).
+# ---------------------------------------------------------------------------
+import re as _re
+
+_SDXL_CLIP_L_PROTECT_EXACT = (
+    "conditioner.embedders.0.transformer.text_model.embeddings.token_embedding.weight",
+    "conditioner.embedders.0.transformer.text_model.embeddings.position_embedding.weight",
+    "conditioner.embedders.0.transformer.text_model.encoder.layers.0.mlp.fc1.weight",
+    "conditioner.embedders.0.transformer.text_model.encoder.layers.0.mlp.fc2.weight",
+)
+_SDXL_CLIP_G_CPROJ_RE = _re.compile(
+    r"^conditioner\.embedders\.1\.model\.transformer\.resblocks\.\d+\.mlp\.c_proj\.weight$"
+)
+_SDXL_CLIP_G_OUTPROJ_PROTECT = {
+    "conditioner.embedders.1.model.transformer.resblocks.2.attn.out_proj.weight",
+    "conditioner.embedders.1.model.transformer.resblocks.29.attn.out_proj.weight",
+}
+
+
 def is_protected_sdxl_clip_weight(key: str) -> bool:
     """True if this SDXL CLIP weight must stay FP16 (rule-based protection set)."""
     if key in _SDXL_CLIP_L_PROTECT_EXACT:
