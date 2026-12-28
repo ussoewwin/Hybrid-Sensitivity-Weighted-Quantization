@@ -1028,9 +1028,9 @@ and the v1.2 arm must state which list it used.
 
 ### 10.1 The recorded v1.1 arm and its baseline
 
-The recorded v1.1 point in the repository is the arm **`OneObsession_BASE_v2 1off r100`** (K = 100)
-against **native ConvRot INT8** (all-INT8, K = 0) in `benchmark result/score_moss_int8.txt`
-(reported in `benchmark result/benchmark_moss_int8.md` §2.8; 25-seed run on the recorded list):
+The recorded v1.1 point is the arm **`OneObsession_BASE_v2 1off r100`** (K = 100) against
+**native ConvRot INT8** (all-INT8, K = 0), as recorded in the v1.1 guide §10.1 (25-seed run on the
+recorded list; the benchmark md §2.8 now records the v1.2 r80 arm of §10.2):
 
 | Arm | mean final-cos | min final-cos (seed) | max final-cos (seed) | mean final-mse | same-image | drifted | bifurcated | GATE line | avg wall/seed |
 |---|---|---|---|---|---|---|---|---|---|
@@ -1043,22 +1043,31 @@ bifurcates (final 0.74043); native fails mean and has 4 bifurcated seeds. The r1
 (90 bf16 + 10 fp16); an all-INT8 pack of the same geometry is 5,088,552,570 B, so r100 is
 2,747,092,492 B (54.0%) larger.
 
-### 10.2 The v1.2 arm — status (as of 2026-12-28)
+### 10.2 The recorded v1.2 arms
 
-- The v1.2 (W8A8 impact) measurement on `OneObsession_BASE_v2` has **exceeded the 0.95 mean-final-
-  cosine threshold at K = 80**, where the recorded v1.1 arm needed K = 100 for its 0.95108 mean
-  (§10.1). A scan of K in the 70s is in progress to find the smallest K that crosses.
-- At the date of this document the full 25-seed v1.2 table (per-seed rows, bifurcated count, gate
-  line, pack size, and the same seed list) has **not** been added to `benchmark result/`. This
-  document therefore does not quote a v1.2 gate line or PASS verdict; those must be recorded with
-  the per-seed table and the seed list before being cited.
+`benchmark result/benchmark_moss_int8.md` records two v1.2 arms — §2.8 `OneObsession_BASE_v2 1off
+r80` and §2.9 `Dirty-MossV3 1off r30` — each a 25-seed run on the recorded seed list:
+
+| Arm | K | mean final-cos | min final-cos (seed) | max final-cos (seed) | mean final-mse | same-image | drifted | bifurcated | GATE line | avg wall/seed |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **HSWQ v1.2 r80** (OneObsession_BASE_v2) | 80 | **0.95377** | **0.73271** (9999999) | **0.99717** (204858291) | **0.092281** | 12/25 | 12/25 | 1/25 (9999999 @step 24) | `GATE: mean >= 0.95 AND 0/25 bifurcated -> FAIL` | FP16 15.65 s → INT8 10.43 s (+33.4%) |
+| **HSWQ v1.2 r30** (Dirty-MossV3) | 30 | **0.96653** | **0.89580** (14285714) | **0.99881** (8888) | **0.067038** | 14/25 | 11/25 | 0/25 | `GATE: mean >= 0.95 AND 0/25 bifurcated -> PASS` | FP16 15.66 s → INT8 8.05 s (+48.6%) |
+| native (OneObsession_BASE_v2) | 0 | 0.90663 | 0.62502 (204858291) | 0.99278 (67391024) | 0.186134 | 4/25 | 17/25 | 4/25 (@step 24: 5928104, 7182818, 9999999, 204858291) | `GATE: mean >= 0.95 AND 0/25 bifurcated -> FAIL` | FP16 15.65 s → INT8 6.82 s (+56.5%) |
+| native (Dirty-MossV3) | 0 | 0.95725 | 0.79068 (83910294) | 0.99797 (45678) | 0.085162 | 12/25 | 13/25 | 0/25 | `GATE: mean >= 0.95 AND 0/25 bifurcated -> PASS` | FP16 15.66 s → INT8 6.73 s (+57.0%) |
+
+- Per-seed winners: r80 is ahead on 20 of 25 seeds (native 5), r30 on 15 of 25 (native 10); no
+  mixed seed in either pair.
+- The v1.2 r80 arm clears the 0.95 mean line at K = 80 on `OneObsession_BASE_v2`, where the
+  recorded v1.1 arm is K = 100 (§10.1); its printed gate line is FAIL because one seed (9999999)
+  bifurcates (max-step-drop 0.0645 at step 24).
+- The recorded v1.2 gate PASS is the `Dirty-MossV3` r30 arm (K = 30): mean 0.96653, 0/25
+  bifurcated.
 - Size consequence: relative to K = 100, each 1 fewer protected layer removes one §11.2 term from
   the file. On the r100 pack the measured protection cost is 2,747,127,252 B payload
   ($= 2{,}750{,}152{,}704 - 4\times 754{,}688 - 6{,}700$, §11.4 of the v1.1 guide) over 100 layers
-  — an average of **27.47 MB per protected layer** on this checkpoint. A K=80 pack is thus about
-  20 protected layers (≈ 0.55 GB) smaller than r100, and a K=70 pack about 30 layers (≈ 0.82 GB)
-  smaller — average-based estimates until the pack is measured; the actual bytes are the sum of
-  the §11.2 terms of the reverted set.
+  — an average of **27.47 MB per protected layer** on this checkpoint, so a K=80 pack is about
+  20 protected layers (≈ 0.55 GB) smaller than r100. These are average-based estimates; no v1.2
+  pack size is recorded (the score log names no pack file for these arms).
 
 ### 10.3 Synthetic-checkpoint mechanics tests
 
@@ -1069,11 +1078,11 @@ bifurcates (final 0.74043); native fails mean and has 4 bifurcated seeds. The r1
 
 ### 10.4 What is not recorded here
 
-- **No K sweep for v1.2 is final.** The K = 80 threshold crossing is a working measurement
-  (§10.2); the K-in-70s scan and the recorded gate line with per-seed rows are not yet in the
-  repository.
+- **No multi-K scan curve for v1.2 is recorded.** §10.2 records one arm per checkpoint
+  (`OneObsession_BASE_v2` r80, `Dirty-MossV3` r30), not a K curve.
 - **No impact json for the recorded arms** is in the repository.
 - **No v1.2 `weight_only` vs `w8a8` comparison table** is recorded here.
+- **No pack size for a v1.2 arm** is recorded (the score log names no pack file for these arms).
 
 ---
 
@@ -1115,8 +1124,9 @@ ranking — not a method constant.
 ### 12.2 The measured state and the boundary of what can be said
 
 - The recorded v1.1 point is K = 100 on `OneObsession_BASE_v2 1off` — a FAIL (§10.1: mean 0.95108,
-  one bifurcated seed). The v1.2 arm crosses the 0.95 mean threshold at K = 80 (§10.2); the K-in-
-  70s scan is in progress. No v1.2 gate PASS is recorded yet.
+  one bifurcated seed). The recorded v1.2 arms are K = 80 on `OneObsession_BASE_v2` (mean 0.95377,
+  one bifurcated seed, gate FAIL) and K = 30 on `Dirty-MossV3` (mean 0.96653, 0/25 bifurcated,
+  gate PASS) (§10.2).
 - A new K is chosen by measurement, bottom-up. Pack size grows with K, so the smallest K whose
   gate line reads PASS is the smallest passing pack. The procedure: from the same `impact.json`
   and the same all-INT8 pack, build K packs from small K to large, run the gate on each, take the
@@ -1161,7 +1171,7 @@ The v1.1 list (§13 of the v1.1 guide) applies in full; the v1.2-specific additi
 5. **Never present the v1.2 `layer_forward_calls` count as a quality measure.** It is a guard: a
    zero means the hook never fired and the layer was skipped.
 6. **Never claim a v1.2 gate PASS without the printed `GATE:` line, the seed list, and the per-seed
-   table.** At the date of this document §10.2 records only the K=80 threshold crossing.
+   table.** §10.2 records the two v1.2 arms with their printed gate lines (r80 FAIL, r30 PASS).
 7. **Never alter `_runtime_kernels`/`build_w8a8_quant_state` to substitute a re-implemented
    quantizer for `comfy_kitchen`'s.** The equality of §2.5 is measured for the runtime functions;
    a re-implementation is a different probe.
