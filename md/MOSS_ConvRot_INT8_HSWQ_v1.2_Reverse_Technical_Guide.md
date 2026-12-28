@@ -83,7 +83,6 @@ rest `int8_tensorwise` with the ConvRot stamp.
 | **rotation basis** | With $H_g = \operatorname{diag}(H,\dots,H)$ the block-diagonal matrix of $K/g$ copies of the group Hadamard: $z = x H_g$ (rotated activation), $R = W H_g^\top$ (rotated weight). Both are row-major over the token axis. |
 | **weight reconstruction** | $\hat R = \operatorname{dequant}(\operatorname{INT8}(R)) = q\cdot s$ (per-out-channel scale), the rotated INT8 weight the pack stores; $\varepsilon = \hat R - R$. In the original basis the effective weight is $W_q = \hat R H_g$. |
 | **activation reconstruction** | $\hat z = \operatorname{dequant}(Q_{\text{row}}(z))$ with per-row scale $s_x$ ($Q_{\text{row}}$ = row-wise INT8: $s_x = \max_k\lvert z_{\cdot,k}\rvert/127$, $q = \operatorname{round}(z/s_x)$, clamp to the int8 range); $\delta = \hat z - z$. |
-vert/127$, $q = \operatorname{round}(z/s_x)$, clamp to the int8 range); $\delta = \hat z - z$. |
 | **W8A8 layer** | The deployed layer: $y = \hat z\,\hat R^\top + b = \operatorname{diag}(s_x)\,Q_{\text{row}}(xH_g)\,dq_{\text{rot}}^\top + b$. This is what `comfy_kitchen.int8_linear(..., convrot=True)` computes. |
 | **v1.1 probe value** | $W_q = \operatorname{dequant}(\operatorname{INT8}(W H_g^\top))\,H_g$ (§2.3 of the v1.1 guide): the error is $z\varepsilon^\top$ alone (the weight term). |
 | **v1.2 probe value** | The W8A8 operator above, evaluated in place of one layer's output: the error is $z\varepsilon^\top + \delta R^\top + \delta\varepsilon^\top$ (§2.3). |
@@ -155,7 +154,7 @@ module returns the output of the runtime operator
 $$y = \operatorname{int8\_linear}(x,\; q,\; s,\; b,\; \text{code},\; \text{convrot}=\text{True},\; g)$$
 
 instead of the module's float output. That single output equals $\hat z\hat R^\top + b$ of this
-section, with the same $q,s,H_g$ convention as the shipped pack (§2.4–§2.5): the depression applied
+section, with the same $q,s,H_g$ convention as the shipped pack (§2.4–§2.5): the perturbation applied
 to the layer is exactly $\Delta y = z\varepsilon^\top + \delta R^\top + \delta\varepsilon^\top$.
 The measured drift on the trajectory is the response to the layer's **full** W8A8 error.
 
@@ -173,9 +172,13 @@ sum:
 For these rows the quadrature sum $\sqrt{w^2+a^2}$ is 9.55e-03, 1.06e-02 and 1.25e-02; the
 recorded both-term values 9.3e-03, 1.03e-02, 1.25e-02 sit 2.6%, 3.0%, 0.1% below it. The implied
 cosine between the two terms is
-$\cos = \frac{c^2 - w^2 - a^2}{2wa} = -0.0509$ ($K=256$), $-0.0587$ ($K=768$), $-0.0026$ ($K=3072$)
-— small negative correlation, i.e. the earlier approximate wording "orthogonal" is refined here to
-"nearly orthogonal, slightly cancelling on these synthetic rows". The ratio on the real layers
+$\cos = \frac{c^2 - w^2 - a^2}{2wa} = -0.051$ ($K=256$), $-0.059$ ($K=768$), $-0.003$ ($K=3072$).
+**Caveat: the table values have only two significant digits of mantissa** (6.8e-03 etc.), and the
+formula amplifies that rounding: with the entries rounded to ±5e-05, the implied $\cos$ ranges are
+−0.076 … −0.026 ($K=256$), −0.081 … −0.036 ($K=768$), **−0.022 … +0.017** ($K=3072$ — crossing zero).
+So the correct reading is only: on these three rows the two terms are **weakly correlated (near
+orthogonal, slightly negative on the first two, indeterminate on the third)**, not that a negative
+correlation is established. The differences from the quadrature sums are 2.6%, 3.0% and 0.1%. The ratio on the real layers
 was not measured in the v1.1 table and is not measured in this document.
 
 **What the omission did to a ranking.** A weight-only score orders layers by
@@ -188,8 +191,10 @@ remains approximate after that.
 
 ### 2.4 The runtime `int8_linear` operator the probe calls
 
-`torch.ops.comfy_kitchen.int8_linear` is the dispatched op whose eager implementation is
-`comfy_kitchen.backends.eager.quantization.int8_linear`. Called with a ConvRot flag it performs,
+`torch.ops.comfy_kitchen.int8_linear` is the dispatched op: on GPU it dispatches through
+`comfy_kitchen`'s registry to a capable backend (CUDA / Triton / eager), and the eager reference
+implementation is `comfy_kitchen.backends.eager.quantization.int8_linear`. Mathematically (in
+every backend) with a ConvRot flag the operator performs,
 in order:
 
 1. `_build_hadamard(convrot_groupsize, device=x.device, dtype=x.dtype)` and
@@ -385,10 +390,14 @@ Stated as formally as the argument goes:
    its weight-error part alone.
 2. **The omitted term is non-negative in squared error and layer-dependent.** For the layer-local
    error, $\lVert\Delta y\rVert^2 = \lVert z\varepsilon^\top\rVert^2 + \lVert\delta R^\top\rVert^2 + \lVert\delta\varepsilon^\top\rVert^2 + 2\langle z\varepsilon^\top,\delta R^\top\rangle + \dots$;
-   dropping $\lVert\delta R^\top\rVert^2$ (and its inner product) understates each layer in a way
-   that depends on the layer's activation statistics. Nothing makes this error constant across
+   a weight-only score
+   omits $\lVert\delta R^\top\rVert^2$ and the inner products with it: with only its own term
+   omitted the squared layer error changes by that non-negative term (so the layer's error is
+   understated), but the cross inner products $2\langle z\varepsilon^\top,\delta R^\top\rangle$
+   and $2\langle\delta R^\top,\delta\varepsilon^\top\rangle$ may add or subtract, so the direction
+   and size of the bias differ from layer to layer. Nothing makes this error constant across
    layers, so a weight-only ranking can order two layers differently from the complete error.
-3. **The complete-error ranking is the closer surrogate, not a theorem.** Under the idealization
+3. **The complete-error ranking is the closer surrogate, not a theorem.** Under a simplified assumption
    that the final quality loss is the sum over quantized layers of their single-layer error
    contributions (independence, no interaction), the best K-protection is the K largest
    contributions; the complete-error score estimates those contributions better than its
@@ -513,7 +522,7 @@ python moss/diag_impact_v2.py <base.safetensors> [impact_out.json] --clip_path <
 | `--limit` | none | Debug limit on the number of measured targets. |
 | `--protect_list` | none | JSON/txt names kept at full precision (excluded from measurement). |
 | `--progress-every` | 25 | Print cadence of the per-target sweep. |
-| `--act_dtype` | `bf16` | `bf16` / `fp16` / `float`: dtype of the perturbed layer's input/output around the INT8 operator **and** the input dtype used by the built-in equivalence check. The op's output-dtype code is selected from this (`float32→0`, `float16→1`, `bfloat16→2`). |
+| `--act_dtype` | `bf16` | `bf16` / `fp16` / `float`: selects the **output dtype code** of the `int8_linear` call (`float32→0`, `float16→1`, `bfloat16→2`) and the input dtype used by the built-in equivalence check. The hook's input `x` arrives in the model's own dtype; after the op (cast to `out_dtype`) the hook result is cast back to `result.dtype` (`.to(result.dtype)`), so the layer's output dtype seen by the model is unchanged. |
 | `--perturbation` | `w8a8` | `w8a8` (v1.2 default): the layer's forward is the W8A8 runtime operator. `weight_only`: the exact v1.1 weight-only injection (kept as a replica for comparison). |
 
 ### 5.2 Setup and load path
@@ -531,6 +540,7 @@ encoder is loaded from `--clip_path` on CPU, encodes the positive/negative promp
 
 The v1.2 additions live after the model load: the probes import `comfy_kitchen`'s eager
 quantization module and `comfy.quant_ops.QuantizedTensor` lazily in `_runtime_kernels()` (line 362).
+The impact tool applies no `apply_comfy_quant_int8_patches` (it never imports that module).
 
 ### 5.3 Target enumeration
 
@@ -649,7 +659,7 @@ After the seed loop, the same aggregation as v1.1 (`impact_stats` mean/std/max/p
 | `seed_rank_correlation` | Per seed pair `{a, b, rho, n_layers}` plus `rho_min`, `rho_mean`. |
 | `perturbation` | **new in v1.2** — `"w8a8"` or `"weight_only"` (the mode that produced the numbers). |
 | `act_dtype` | **new in v1.2** — the `--act_dtype` used (`None` for `weight_only`). |
-| `layer_forward_calls` | **new in v1.2** — `{module_name: hook call count}` (as measured in the last seed) for the layers that were measured in the w8a8 branch. |
+| `layer_forward_calls` | **new in v1.2** — `{module_name: hook call count}` from the **last seed only**, recorded for each layer measured successfully in that last seed (a layer that errored or was skipped on the last seed is absent from this map even if it has impact values from earlier seeds). |
 
 The `impacts` map keeps the v1.1 key format, so `gen_reverse_int8.py` (§6) and the v1.2 converter
 consume the json without modification.
@@ -827,8 +837,10 @@ ConvRot FULL (Linear+Conv2d): <enable_convrot>
 
 `Converted layers` is `converted_count` **after** the decrements of the reversion: a one-pass run
 with 185 candidates and `--keep_sensitive K` prints `Converted layers: 185 − K`. `Kept (other)`
-(`skipped_count`) counts the tensors that are not candidates — on the reference geometry the 177
-one-dimensional norms and the 16 biases. `BF16 keep (non-diffusion)` (`bf16_keep`) counts the keys
+(`skipped_count`) counts the keys failing `is_dit_weight` (not under the prefix, not `.weight`, ndim
+not in `{2,4}`, or dtype not `float16`/`bfloat16` — and float32 `.weight` under the prefix is counted
+under `bf16_keep` instead, lines 985–994, not `skipped_count`); on the reference geometry this is
+the 177 one-dimensional norms plus the 16 biases. `BF16 keep (non-diffusion)` (`bf16_keep`) counts the keys
 matched by `_is_non_diffusion_key` plus any `float32` `.weight` of 2 or 4 dimensions under the
 prefix. `ConvRot Linear` counts the layers stamped with a group size; `plain INT8` counts the
 modules that fell to the plain branch.
@@ -838,7 +850,7 @@ modules that fell to the plain branch.
 The v1.1 synthetic exercise of the one-pass form (v1.1 guide §7.7: a small synthetic checkpoint,
 `--keep_sensitive 2 --impact <json>` reverts the two highest-impact layers, counts match, metadata
 shrinks) applies verbatim to v1.2 because that code path is unchanged; the impact json's
-`perturbation` field only decides whether the W8N8 source notice is printed. Not re-run in this
+`perturbation` field only decides whether the W8A8 source notice is printed. Not re-run in this
 document.
 
 ### 7.8 The ComfyUI node wrapper
@@ -895,7 +907,12 @@ The ConvRot stamp JSON is exactly
 module names (prefix and `.weight` removed, `_meta_base_key`); the values are the same config
 dicts stamped into the tensors. v1.2 adds no tensor, field or format; v1.1 and v1.2 packs are
 indistinguishable by layout — the difference is which layers the K selection moved back to
-original dtype.
+original dtype. **Metadata keys under the two build paths**: the **one-pass converter** writes only
+`_quantization_metadata` (line 1185). `gen_reverse_int8.py` (unchanged) **copies all metadata keys of
+its input pack** (`raw_meta`) and only rewrites `_quantization_metadata` — so if the input all-INT8
+pack was written by the converter, the two paths produce the same single metadata key; if an input
+pack written by another tool (with extra metadata keys) is used as `<src>`, those keys are carried
+through by the builder.
 
 ### 8.2 What the runtime reads
 
@@ -917,11 +934,17 @@ original dtype.
   layer, not a float proxy.
 - **A reverted layer is loaded as an ordinary weight**: no `comfy_quant` → plain float linear, no
   activation rotation. Reversion therefore removes weight, scale and stamp together.
-- **Gate patch note**: `benchmark/moss_int8_traj_compare.py` calls
-  `apply_comfy_quant_int8_patches()` before loading a pack (fused ConvRot kernels off; the
-  `_rotate_activation` path becomes a batched matmul in the activation dtype). The impact tool does
-  not apply that patch: it calls the installed `comfy_kitchen` op directly. The patch changes the
-  rotate implementation, not the arithmetic (H entries are exact ±2^-k, §2.2).
+- **Gate patch note (measured in code)**: `benchmark/moss_int8_traj_compare.py` calls its own
+  `apply_int8_patches()` (lines 241–249) before loading a pack, which adds `benchmark/` to
+  `sys.path`, imports `comfy.ops`, and **only imports** `apply_comfy_quant_int8_patches` from
+  `benchmark/int8/comfy_quant_int8.py` (`from int8.comfy_quant_int8 import apply_comfy_quant_int8_patches`,
+  plus `import int8.comfy_quant_int8 as _cq_int8`) **without calling it**. No ComfyUI-int8 patch
+  function is applied by the gate script; the gate runs through ComfyUI's own handling of the
+  pack's `int8_tensorwise` stamp (the same arrangement recorded in the v1.0 guide §9.5). The
+  impact tool likewise applies no patch: it calls the installed `torch.ops.comfy_kitchen.int8_linear`
+  directly. Whether the installed runtime itself carries any loader-side patches in a production
+  ComfyUI process (loader add-ons) is an environment property; the v1.2 CLI tools run outside ComfyUI.
+  Pack numbers must be reproduced through the gate script itself (§9).
 
 ### 8.3 Verification matrix for a freshly built v1.2 pack
 
@@ -1172,20 +1195,18 @@ v1.1 guide §13 items 1–21 remain in force.)
 | Weight rotation | $R = W H_g^\top$ group-wise | `rotate_weight` — `diag_impact_v2.py:301`; `v1.2.py:243` (Conv2d `:259`) |
 | Activation rotation (runtime) | $z = xH_g$ | `comfy_kitchen` `_rotate_activation` inside `int8_linear` (called by the probe, not re-implemented) |
 | Activation quantizer (runtime) | $s_x=\max(\max_k\lvert z\rvert,10^{-30})/127$, $q=\operatorname{round}(z/s_x)$ clamped to int8 | `comfy_kitchen` `quantize_int8_rowwise` inside `int8_linear` |
-vert,10^{-30})/127$, $q=\operatorname{round}(z/s_x)$ clamped to int8 | `comfy_kitchen` `quantize_int8_rowwise` inside `int8_linear` |
 | Weight quantizer (probe) | rotate $W$ ($W H_g^\top$), per-output-channel INT8 | `quantize_int8_convrot_weight` — called at `diag_impact_v2.py:381` |
 | Probe weight state | `qdata` int8 $[O,K]$, `qscale` fp32 $[O,1]$, `qt_w` QuantizedTensor | `build_w8a8_quant_state` — `diag_impact_v2.py:377` |
 | Probe operator | `torch.ops.comfy_kitchen.int8_linear(x2, qdata, qscale, b, code, True, gs)` | `diag_impact_v2.py:425` (hook), `:400–403` (verify) |
 | Probe-vs-loader equivalence | maximum absolute difference between the `int8_linear` call and `F.linear(x, qt_w, b)` is 0.0; otherwise raise | `verify_w8a8_probe_matches_runtime_linear` — `diag_impact_v2.py:392` |
-vert == 0.0$ or raise | `verify_w8a8_probe_matches_runtime_linear` — `diag_impact_v2.py:392` |
 | Dtype code | float32→0, float16→1, bfloat16→2 | `_dtype_code` — `diag_impact_v2.py:373` |
 | Perturbed layer call | hook: reshape input to 2-D, op, reshape back, cast to `result.dtype` | `run_trajectory_w8a8_probe` — `diag_impact_v2.py:410`, hook `:420–426` |
 | v1.1 replica | `convrot_int8_quant_error` weight swap | `--perturbation weight_only` — `diag_impact_v2.py:757–775`; function `:321` |
 | Relative MSE | $\mathrm{relMSE}(a,b)=\sum(a-b)^2/\sum b^2$ | `rel_mse` — `diag_impact_v2.py:526` |
 | Per-layer impact | mean over $T$ records and over seeds of relMSE | `diag_impact_v2.py:750` (mean); `:776–777` (store) |
-| Aggregate stats | population std, max, p95 index round(0.95(n−1)) | `diag_impact_v2.py:810–826` |
-| Rank per seed | ascending position (1 = safest) for complete layers | `diag_impact_v2.py:833–836` |
-| Spearman | Pearson of average ranks | `_rank_average` `:780`; `_spearman` etc. `:790–850` |
+| Aggregate stats | population std, max, p95 index round(0.95(n−1)) | `diag_impact_v2.py:810–822`; `_p95` `:805–807` |
+| Rank per seed | ascending position (1 = safest) for complete layers | `diag_impact_v2.py:824–828` |
+| Spearman | Pearson of average ranks | `_rank_average` `:780–792`; `_spearman` `:794–803`; pairs `:830–845` |
 | Reverse selection | descending impact, first K | `v1.2.py:1126` (sort); `gen_reverse_int8.py:85–89`, `:113` |
 | Revert (one-pass) | `new_state_dict[rk] = state_dict[rk]`, delete scale/stamp, pop metadata, drop pending delta | `v1.2.py:1081–1097` |
 | Revert (builder) | `sd[wk] = base.get_tensor(wk_base)`, delete scale/stamp, pop metadata, restore bias | `gen_reverse_int8.py:131–145` |
