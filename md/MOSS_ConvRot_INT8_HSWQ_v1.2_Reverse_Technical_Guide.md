@@ -1162,8 +1162,11 @@ The v1.1 list (§13 of the v1.1 guide) applies in full; the v1.2-specific additi
    The json's `perturbation` says which operator produced the ranking; v1.2 numbers require
    `perturbation: "w8a8"`. The CLI prints a WARN for a non-w8a8 json; the node wrapper raises. A
    `weight_only` json is a v1.1 replica arm.
-2. **Never write a v1.2 result under the v1.1 `rN` label (or the converse).** If the benchmark md
-   adds v1.2 rows, their label must state v1.2 / W8A8 and the K.
+2. **Never write an `rN` result from a ranking other than the `rN` definition's.** The benchmark
+   md `rN` label is the HSWQ trajectory-impact reverse with K = N: the `moss/diag_impact_v2.py`
+   (W8A8) ranking reverted by `moss/gen_reverse_int8.py` / the
+   `moss/hswq_convrot_int8_moss_v1.2.py` converter. A `weight_only` json's ranking is a v1.1
+   replica arm, not an `rN` result.
 3. **Never compare v1.2 impact values with v1.1 impact values on the same layer as if they were
    the same quantity.** The v1.2 perturbation includes $\delta R^\top$ and $\delta\varepsilon^\top$
    (§2.3); the numbers are not interchangeable; only each ranking's order is the selection.
