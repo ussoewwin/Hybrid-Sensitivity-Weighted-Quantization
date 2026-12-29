@@ -8,7 +8,6 @@
 |---|---|---|
 | Per-layer W8A8 trajectory impact ranking | `moss/diag_impact_v2.py` | `impact/impact_<stem>.json` |
 | Complete ConvRot INT8 pack | `moss/hswq_convrot_int8_moss_v1.2.py` (`--keep_sensitive 0`, the default) | `<model>_convrot_int8_all.safetensors` |
-| Reverse hybrid builder | `moss/gen_reverse_int8.py` (unchanged; reads the same `impacts` map) | `<model>_hswq_convrot_int8_s<K>.safetensors` |
 | One-pass protection | `moss/hswq_convrot_int8_moss_v1.2.py --impact <impact.json> --keep_sensitive K` | the same HSWQ ConvRot INT8 layout |
 | Acceptance gate | `benchmark/moss_int8_traj_compare.py` | per-seed cosines, verdicts, `GATE: … PASS/FAIL` |
 | ComfyUI nodes | `comfyui_nodes/hswq_sdxl_diag_impact.py` (`model_type = MOSS-Image`), `comfyui_nodes/hswq_sd15_quantize.py` (`model_type = MOSS-Image`) | node-driven runs of the two scripts above |
@@ -49,7 +48,7 @@ layer whose quantization error propagates through the network and the sampling t
 a high impact; ascending impact is the safest order to quantize, descending impact is the order
 the reverse protection reverts in. The same protection is available as a one-pass converter form
 (`moss/hswq_convrot_int8_moss_v1.2.py --impact <impact.json> --keep_sensitive K`), and
-`--keep_sensitive 0` writes the complete all-INT8 pack the reverse builder reads. The output has
+`--keep_sensitive 0` writes the complete all-INT8 pack. The output has
 the same ConvRot INT8 layout as v1.0 and v1.1 — protected layers in their original dtype, the
 rest `int8_tensorwise` with the ConvRot stamp.
 
@@ -87,9 +86,9 @@ rest `int8_tensorwise` with the ConvRot stamp.
 | **v1.1 probe value** | $W_q = \operatorname{dequant}(\operatorname{INT8}(W H_g^\top))\,H_g$ (§2.3 of the v1.1 guide): the error is $z\varepsilon^\top$ alone (the weight term). |
 | **v1.2 probe value** | The W8A8 operator above, evaluated in place of one layer's output: the error is $z\varepsilon^\top + \delta R^\top + \delta\varepsilon^\top$ (§2.3). |
 | **impact** $I(l)$ | Per-layer score: the mean, over the records of the trajectory (§2.7), of the relative MSE between the base trajectory and the trajectory with layer $l$ alone replaced by its W8A8 operator. Ascending = safest, descending = most sensitive. |
-| **K** | The number of highest-impact layers reverted to their source dtype: `--keep_sensitive K` on the v1.2 converter, or the positional `k` of `gen_reverse_int8.py`. A per-checkpoint search value, not a method constant. |
+| **K** | The number of highest-impact layers reverted to their source dtype: `--keep_sensitive K` on the v1.2 converter. A per-checkpoint search value, not a method constant. |
 | **reverted / protected layer** | A candidate whose `.weight` is the source tensor after the reverse step; its `.weight_scale`, `.comfy_quant` and `_quantization_metadata.layers` entry are absent. |
-| **reverse** | Building the hybrid from the complete all-INT8 pack by moving the K highest-impact layers back to their original dtype (§6), as opposed to re-quantizing from the base. |
+| **reverse** | Moving the K highest-impact layers back to their original dtype inside the conversion (§2.9), as opposed to re-quantizing from the base. |
 | **seeds** | `diag_impact_v2.py --seed` accepts a comma-separated list; the stored impact is the mean of the per-seed impacts. Default: one seed, `42`. |
 | **gate** | The deterministic 25-seed latent-trajectory comparison (`benchmark/moss_int8_traj_compare.py`), which prints per-seed rows and its own `GATE: mean >= 0.95 AND 0/n bifurcated -> PASS` line. |
 
@@ -326,21 +325,19 @@ gate. The v1.2 code and its aggregation are unchanged from v1.1 in this part.
 
 ### 2.9 The reverse selection and the exact-tensor restore
 
-Selection is by **descending impact**: sort `impacts` by value, highest first, and take the first
-`K` entries (`sorted(..., key=lambda kv: kv[1], reverse=True)`; the v1.2 converter sorts its own
-converted-layer list the same way). A layer missing from the source pack as INT8 (`weight` not
-`int8`), absent from the base checkpoint (`--fp16`), or already non-INT8 does not consume the
-selection: `gen_reverse_int8.py` skips it and counts it; the converter restricts the pool to the
-layers it just converted (`converted_module_keys`) and warns when fewer than `K` had an impact
-entry.
+Selection is by **descending impact**: the v1.2 converter collects its converted-layer list
+(`converted_module_keys`) intersected with the json's `impacts`, sorts it by impact value highest
+first (`sorted(..., key=lambda kv: kv[1], reverse=True)`), and takes the first `K` entries
+(`n_ks = min(keep_sensitive, len(ranked))`). A layer without an impact entry does not consume the
+selection: the converter restricts the pool to the layers it just converted and warns when fewer
+than `K` had an impact entry.
 
-The restore is **identity by reference**: `sd[wk] = base_tensor`, where the tensor is read from the
-`--fp16` base through `safe_open.get_tensor` in its original dtype (`bfloat16` or `float16`) — exact
-bytes, not a dequantized reconstruction. Then `.weight_scale` and `.comfy_quant` are deleted if
-present, the layer's `_quantization_metadata.layers` entry is removed (the code pops all three key
-spellings: prefixed base key, stripped name, raw name), and if the base carries `.bias` for the
-layer the original bias replaces the one in the source pack. `bias_corr_pending.pop(mk, None)` in
-the converter is the same idea for the one-pass form: a reverted layer receives no Card 1 delta.
+The restore is **identity by reference**: `new_state_dict[rk] = state_dict[rk]` — the original
+in-memory source tensor of the input checkpoint, in its original dtype (`bfloat16` or `float16`)
+— exact bytes, not a dequantized reconstruction. Then `.weight_scale` and `.comfy_quant` are
+deleted if present, the layer's `_quantization_metadata.layers` entry is removed (the code pops
+all three key spellings: prefixed base key, stripped name, raw name), and the `bias_corr_pending`
+entry is dropped: a reverted layer receives no Card 1 delta and keeps the base bias.
 
 After a run two identities must hold on the saved file: the number of `int8` `.weight` tensors
 equals the number of stamps, of scales and of `_quantization_metadata.layers` entries, and that
@@ -440,17 +437,16 @@ alone.
 
 `impacts[l]` is a divergence; small = the layer tolerates its quantization; large = the layer
 breaks the trajectory. Selection sorts descending: the largest impacts are the ones reverted to
-their original dtype (the `keep_sensitive` path of the converter, and the k of the builder).
+their original dtype (the `keep_sensitive` path of the converter).
 The per-seed `rank_per_seed` statistic in the json is ascending (1 = safest); it is a report, not
 the selection order.
 
-### 3.4 Why build from the all-INT8 pack ("reverse")
+### 3.4 Why the reversion comes from the exact source tensors ("reverse")
 
-The reverse builder starts from the complete all-INT8 pack and replaces the K highest-impact
-layers' tensors with the exact source tensors (§2.9). No layer is re-quantized after the fact; the
-kept layers stay exactly as the all-INT8 pack produced them (their INT8 codes, scales and stamps
-are copied unchanged). In the one-pass converter form the same reversion is applied to the
-in-memory originals before saving (`--impact <json> --keep_sensitive K`).
+The v1.2 converter replaces the K highest-impact layers' tensors with the exact source tensors of
+the input checkpoint (§2.9) in the same pass. No layer is re-quantized after the fact; the kept
+layers stay exactly as the conversion produced them (their INT8 codes, scales and stamps are
+unchanged).
 
 ### 3.5 What the v1.2 ranking replaces
 
@@ -661,8 +657,8 @@ After the seed loop, the same aggregation as v1.1 (`impact_stats` mean/std/max/p
 | `act_dtype` | **new in v1.2** — the `--act_dtype` used (`None` for `weight_only`). |
 | `layer_forward_calls` | **new in v1.2** — `{module_name: hook call count}` from the **last seed only**, recorded for each layer measured successfully in that last seed (a layer that errored or was skipped on the last seed is absent from this map even if it has impact values from earlier seeds). |
 
-The `impacts` map keeps the v1.1 key format, so `gen_reverse_int8.py` (§6) and the v1.2 converter
-consume the json without modification.
+The `impacts` map keeps the v1.1 key format, so the v1.2 converter consumes the json without
+modification.
 
 ### 5.7 Operational contract of the measurement
 
@@ -695,24 +691,11 @@ These are synthetic-tensor facts, not checkpoint measurements.
 
 ---
 
-## 6. The reverse builder (`moss/gen_reverse_int8.py`, 174 lines)
+## 6. The reverse builder (retired)
 
-The builder is unchanged from v1.1 (see the v1.1 guide §6 for the full description and the
-synthetic exercise):
-
-- **Input**: `<src>` all-INT8 ConvRot pack, `<impact.json>`, `--fp16 <base>`.
-- **Selection**: `ranked = sorted(impacts map by value, reverse=True)`; the top `k` entries are
-  reverted; an entry whose source `.weight` is not INT8 or whose base tensor is missing is skipped
-  and counted.
-- **Restore**: the base tensor is copied by value, `.weight_scale`/`.comfy_quant` deleted,
-  metadata entry popped, bias replaced from base if present.
-- **Output**: the same HSWQ ConvRot INT8 mixed layout as v1.1.
-
-**v1.2 compatibility.** The builder reads only the `impacts` map (it does not inspect
-`perturbation`). A `diag_impact_v2.py` json (with `perturbation: "w8a8"`) therefore works
-unchanged. **Caution**: because the builder does not check `perturbation`, a v1.1 json would also
-be accepted silently by this script; only the v1.2 converter and the node wrapper report the json's
-mode. Use the v1.2 json for v1.2 results.
+The two-stage reverse builder `moss/gen_reverse_int8.py` has been removed. The K-layer reversion
+is the one-pass step of the v1.2 converter (`--impact <impact.json> --keep_sensitive K`, §7.5).
+The retired builder is documented in the v1.1 guide §6.
 
 ---
 
@@ -907,12 +890,7 @@ The ConvRot stamp JSON is exactly
 module names (prefix and `.weight` removed, `_meta_base_key`); the values are the same config
 dicts stamped into the tensors. v1.2 adds no tensor, field or format; v1.1 and v1.2 packs are
 indistinguishable by layout — the difference is which layers the K selection moved back to
-original dtype. **Metadata keys under the two build paths**: the **one-pass converter** writes only
-`_quantization_metadata` (line 1185). `gen_reverse_int8.py` (unchanged) **copies all metadata keys of
-its input pack** (`raw_meta`) and only rewrites `_quantization_metadata` — so if the input all-INT8
-pack was written by the converter, the two paths produce the same single metadata key; if an input
-pack written by another tool (with extra metadata keys) is used as `<src>`, those keys are carried
-through by the builder.
+original dtype. **Metadata keys**: the converter writes only `_quantization_metadata` (line 1185).
 
 ### 8.2 What the runtime reads
 
@@ -1117,9 +1095,8 @@ must be measured on that file.
 
 K is the number of highest-impact layers taken out of INT8 by the reverse step: the saved pack has
 `185 − K` INT8 layers (for `K ≤ 185`) and its size grows monotonically with K by the §11.2 terms.
-In converter terms, `--keep_sensitive K` with `--impact <json>`; in the two-stage flow the
-positional `k` of `gen_reverse_int8.py`. K is a property of the checkpoint and its measured
-ranking — not a method constant.
+In converter terms, `--keep_sensitive K` with `--impact <json>`. K is a property of the checkpoint
+and its measured ranking — not a method constant.
 
 ### 12.2 The measured state and the boundary of what can be said
 
@@ -1128,28 +1105,26 @@ ranking — not a method constant.
   one bifurcated seed, gate FAIL) and K = 30 on `Dirty-MossV3` (mean 0.96653, 0/25 bifurcated,
   gate PASS) (§10.2).
 - A new K is chosen by measurement, bottom-up. Pack size grows with K, so the smallest K whose
-  gate line reads PASS is the smallest passing pack. The procedure: from the same `impact.json`
-  and the same all-INT8 pack, build K packs from small K to large, run the gate on each, take the
-  smallest K whose printed `GATE: … -> PASS` line appears (mean final cosine ≥ 0.95 **and**
-  0/n bifurcated); record the whole scanned curve (K, size, mean, min, MSE, bifurcated, gate
+  gate line reads PASS is the smallest passing pack. The procedure: from the same base and
+  `impact.json`, build K packs from small K to large (one-pass `--keep_sensitive K`), run the
+  gate on each, take the smallest K whose printed `GATE: … -> PASS` line appears (mean final
+  cosine ≥ 0.95 **and** 0/n bifurcated); record the whole scanned curve (K, size, mean, min, MSE, bifurcated, gate
   line) rather than a single chosen point.
-- The scan is cheap in the ranking dimension: the impact json is computed once (§5), the all-INT8
-  pack once (§7), and each K is a `gen_reverse_int8.py` run over the same files. It is expensive
-  in gate time (25 seeds × 25 steps per arm), which is the actual cost of the curve.
+- The scan is cheap in the ranking dimension: the impact json is computed once (§5), and each K
+  is a `moss/hswq_convrot_int8_moss_v1.2.py --impact <json> --keep_sensitive K` run over the same
+  base. It is expensive in gate time (25 seeds × 25 steps per arm), which is the actual cost of
+  the curve.
 - Every checkpoint needs its own impact json and its own scan. Reusing a ranking measured on a
   different checkpoint — even one with the same architecture — is not a measurement of this
   checkpoint's sensitivity (§13).
 
-### 12.3 The K arithmetic in the converter and the builder
+### 12.3 The K arithmetic in the converter
 
 - **Converter one-pass**: `n_ks = min(keep_sensitive, len(ranked))`, where `ranked` is the
   converted-layer pool intersected with `impacts`. `keep_sensitive` larger than the pool reverts
   the whole pool and prints `WARN: only {n_ks} of {keep_sensitive} requested layers had an impact
   entry`. `--keep_sensitive 0` never reads the ranking (an `--impact` given with 0 prints
   `nothing is protected` and the pack is all-INT8).
-- **Reverse builder**: `ranked[:k]` iterates the json's descending `impacts` (not the converter's
-  pool); entries whose source `weight` is not `int8` or whose base weight cannot be found are
-  skipped and counted; `k = 0` refuses to save; `k` above the ranked count reverts all.
 - **`K ≤ 185`** is the meaningful range on this geometry: beyond 185 the pool is exhausted.
 
 ---
@@ -1164,9 +1139,8 @@ The v1.1 list (§13 of the v1.1 guide) applies in full; the v1.2-specific additi
    `weight_only` json is a v1.1 replica arm.
 2. **Never write an `rN` result from a ranking other than the `rN` definition's.** The benchmark
    md `rN` label is the HSWQ trajectory-impact reverse with K = N: the `moss/diag_impact_v2.py`
-   (W8A8) ranking reverted by `moss/gen_reverse_int8.py` / the
-   `moss/hswq_convrot_int8_moss_v1.2.py` converter. A `weight_only` json's ranking is a v1.1
-   replica arm, not an `rN` result.
+   (W8A8) ranking reverted by the `moss/hswq_convrot_int8_moss_v1.2.py` converter. A `weight_only`
+   json's ranking is a v1.1 replica arm, not an `rN` result.
 3. **Never compare v1.2 impact values with v1.1 impact values on the same layer as if they were
    the same quantity.** The v1.2 perturbation includes $\delta R^\top$ and $\delta\varepsilon^\top$
    (§2.3); the numbers are not interchangeable; only each ranking's order is the selection.
@@ -1220,9 +1194,8 @@ v1.1 guide §13 items 1–21 remain in force.)
 | Aggregate stats | population std, max, p95 index round(0.95(n−1)) | `diag_impact_v2.py:810–822`; `_p95` `:805–807` |
 | Rank per seed | ascending position (1 = safest) for complete layers | `diag_impact_v2.py:824–828` |
 | Spearman | Pearson of average ranks | `_rank_average` `:780–792`; `_spearman` `:794–803`; pairs `:830–845` |
-| Reverse selection | descending impact, first K | `v1.2.py:1126` (sort); `gen_reverse_int8.py:85–89`, `:113` |
+| Reverse selection | descending impact, first K | `v1.2.py:1126` (sort) |
 | Revert (one-pass) | `new_state_dict[rk] = state_dict[rk]`, delete scale/stamp, pop metadata, drop pending delta | `v1.2.py:1081–1097` |
-| Revert (builder) | `sd[wk] = base.get_tensor(wk_base)`, delete scale/stamp, pop metadata, restore bias | `gen_reverse_int8.py:131–145` |
 | W8A8 source report | `perturbation` read from the json; WARN if not `w8a8` | `v1.2.py:1129–1140` |
 | Metadata | `{"format_version": "1.0", "layers": quant_meta_layers}` | `v1.2.py:1185–1189` |
 | Gate | mean final cos ≥ 0.95 and 0/n bifurcated | `benchmark/moss_int8_traj_compare.py:502–546` |
@@ -1282,7 +1255,6 @@ v1.1 guide §13 items 1–21 remain in force.)
 | Component | Location |
 |---|---|
 | Gate | `benchmark/moss_int8_traj_compare.py` (same as v1.1; §9) |
-| Reverse builder | `moss/gen_reverse_int8.py` (174 lines; §6) |
 | Node wrapper (quantize) | `comfyui_nodes/hswq_sd15_quantize.py` — `HSWQQuantize` MOSS-Image branch (`_quantize_moss_image`) |
 | Node wrapper (diag) | `comfyui_nodes/hswq_sdxl_diag_impact.py` — `HSWQDiagImpact` MOSS-Image branch (`_measure_moss_image`) |
 
@@ -1300,7 +1272,7 @@ v1.1 guide §13 items 1–21 remain in force.)
    ```
    Confirm the log lines: target count, per-target progress, `saved <IMPACT>`, `DONE`. Confirm
    the json has `"perturbation": "w8a8"`, `"act_dtype": "bf16"`, and a non-empty `"impacts"`.
-3. **Build the all-INT8 pack** (if using the builder flow):
+3. **Build the all-INT8 pack** (optional):
    ```
    python moss/hswq_convrot_int8_moss_v1.2.py --model "$BASE" --output "$ALL_INT8" --keep_sensitive 0
    ```
@@ -1311,16 +1283,13 @@ v1.1 guide §13 items 1–21 remain in force.)
    ```
    Confirm `impact source: perturbation=w8a8 (weight+activation INT8), act_dtype=bf16`,
    `Converted layers: 185 − K`, `keep_sensitive reverted to original dtype: K`.
-4. **Reverse builder alternative**: `gen_reverse_int8.py K out.safetensors all_int8.safetensors
-   impact.json --fp16 BASE` (only the `impacts` map is read; the `perturbation` field is not
-   checked there — a v1.2 json works unchanged).
-5. **Gate.**
+4. **Gate.**
    ```
    python benchmark/moss_int8_traj_compare.py --fp16 "$BASE" --int8 "$OUT" \
        --clip_path "$CLIP" --comfy_path "$COMFY"
    ```
    Read the `GATE:` line with the seed list (default: canonical 25). Record the per-seed table.
-6. **Artifact checks** per §8.3 (counts, stamps, scales, metadata; reverted layers equal base
+5. **Artifact checks** per §8.3 (counts, stamps, scales, metadata; reverted layers equal base
    tensors; `format_version: "1.0"`).
-7. **Decode and look** at an image from the pack before calling it good; a gate cosine is not a
+6. **Decode and look** at an image from the pack before calling it good; a gate cosine is not a
    picture check.

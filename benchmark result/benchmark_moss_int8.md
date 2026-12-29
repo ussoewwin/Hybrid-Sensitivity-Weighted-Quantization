@@ -12,7 +12,7 @@ Deterministic per-step latent trajectory divergence benchmark comparing **FP16 r
 | `1on` | Bias correction **ON** (`--bias_correction`) |
 | `1off` | Bias correction **OFF** |
 | `s+N` | HSWQ v1.0 `--keep_sensitive N`: the top N highest-error DiT weights are reverted to their original dtype by the DualMonitor × HistMSE composite ranking (picks from the pool of INT8-quantized layers) |
-| `rN` | HSWQ trajectory-impact reverse (K = N): the top N highest trajectory-impact layers from the `moss/diag_impact_v2.py` ranking are reverted from ConvRot INT8 to their original bf16/fp16 dtype by `moss/gen_reverse_int8.py` (equivalently `--impact <json>` + `--keep_sensitive N` on `moss/hswq_convrot_int8_moss_v1.2.py`) |
+| `rN` | HSWQ trajectory-impact reverse (K = N): the top N highest trajectory-impact layers from the `moss/diag_impact_v2.py` ranking are reverted from ConvRot INT8 to their original bf16/fp16 dtype by `moss/hswq_convrot_int8_moss_v1.2.py` (`--impact <json>` + `--keep_sensitive N`) |
 
 This report mixes HSWQ v1.0 arms (`s+N`, DualMonitor × HistMSE composite protection) with trajectory-impact reverse arms (`rN`: the top N highest-impact layers reverted to bf16/fp16).
 
@@ -527,5 +527,5 @@ This report mixes HSWQ v1.0 arms (`s+N`, DualMonitor × HistMSE composite protec
   - `drifted (different image)`: gradual, continuous deviation across steps while maintaining coherent compositional structure.
   - `bifurcated @step N`: discontinuous trajectory jump at step N.
 - **Bias correction:** `1on` = bias correction ON (`--bias_correction`), `1off` = bias correction OFF. Taken verbatim from the HSWQ run tag in `score_moss_int8.txt`.
-- **Setup tags:** `s+N` = HSWQ v1.0 `--keep_sensitive N` (the top N highest-error DiT weights are reverted to their original dtype by the DualMonitor × HistMSE composite ranking; picks from the pool of INT8-quantized layers); `rN` = HSWQ trajectory-impact reverse with K = N (the top N highest trajectory-impact layers are reverted from ConvRot INT8 to their original bf16/fp16 dtype by `moss/gen_reverse_int8.py`). Taken verbatim from the HSWQ run tag in `score_moss_int8.txt`.
+- **Setup tags:** `s+N` = HSWQ v1.0 `--keep_sensitive N` (the top N highest-error DiT weights are reverted to their original dtype by the DualMonitor × HistMSE composite ranking; picks from the pool of INT8-quantized layers); `rN` = HSWQ trajectory-impact reverse with K = N (the top N highest trajectory-impact layers are reverted from ConvRot INT8 to their original bf16/fp16 dtype by `moss/hswq_convrot_int8_moss_v1.2.py`). Taken verbatim from the HSWQ run tag in `score_moss_int8.txt`.
 - **Protocol:** 25 seeds as recorded in `score_moss_int8.txt` — 42, 1337, 2024, 8888, 12345, 45678, 98765, 102030, 246810, 314159, 555555, 777777, 849201, 1048576, 2847193, 5928104, 7182818, 9999999, 14285714, 27182818, 48151623, 67391024, 83910294, 105829104, 204858291. The score log does not record the step count or sampler settings; the script defaults are 25 steps, 1024×1024, cfg 1.0, euler / simple. See [How to quantize MOSS-Image.md](../md/How%20to%20quantize%20MOSS-Image.md).

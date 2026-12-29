@@ -1,12 +1,12 @@
 # How to quantize MOSS-Image
 
-MOSS-Image has two HSWQ ConvRot INT8 paths. **HSWQ v1.0** (`moss/hswq_convrot_int8_moss_v1.0.py`) is the sensitivity-weighted path (`--keep_sensitive M` is required to make its protection act) and is the recommended path for **realistic-photo checkpoints**. **HSWQ v1.2** is the trajectory-impact reverse path (`moss/hswq_convrot_int8_moss_v1.2.py`, with `moss/diag_impact_v2.py` and `moss/gen_reverse_int8.py`) and is the path for **anime-style checkpoints**: it ranks each layer by its measured trajectory impact under the runtime W8A8 operator (weight + activation INT8) and returns the most sensitive layers from ConvRot INT8 to their original bf16/fp16 dtype, reverting a larger number of layers to fp16 than for a realistic-photo checkpoint. `moss/native_convert_int8_moss.py` is the plain all-INT8 baseline both build on - the same pack the v1.0 converter writes when `--keep_sensitive` is omitted.
+MOSS-Image has two HSWQ ConvRot INT8 paths. **HSWQ v1.0** (`moss/hswq_convrot_int8_moss_v1.0.py`) is the sensitivity-weighted path (`--keep_sensitive M` is required to make its protection act) and is the recommended path for **realistic-photo checkpoints**. **HSWQ v1.2** is the trajectory-impact reverse path (`moss/hswq_convrot_int8_moss_v1.2.py`, with `moss/diag_impact_v2.py`) and is the path for **anime-style checkpoints**: it ranks each layer by its measured trajectory impact under the runtime W8A8 operator (weight + activation INT8) and returns the most sensitive layers from ConvRot INT8 to their original bf16/fp16 dtype, reverting a larger number of layers to fp16 than for a realistic-photo checkpoint. `moss/native_convert_int8_moss.py` is the plain all-INT8 baseline both build on - the same pack the v1.0 converter writes when `--keep_sensitive` is omitted.
 
 The post-convert fidelity benchmark is **latent-space trajectory divergence** (per-step cosine + bifurcation detection) with the deterministic 25-seed set, which is a stronger measure than decoded SSIM for quantization accuracy.
 
-**Anime-style checkpoints: use HSWQ v1.2.** Many anime-style checkpoints already collapse to 0.9 or below in mean final cosine at the plain all-INT8 stage (native ConvRot INT8), and the HSWQ v1.0 sensitivity protection does not lift them past the 0.95 gate. For anime-style checkpoints use the **HSWQ v1.2 reverse** path (`moss/hswq_convrot_int8_moss_v1.2.py`, or `moss/diag_impact_v2.py` → `moss/gen_reverse_int8.py`) and revert a larger number of layers to fp16. Check the checkpoint with the 25-seed trajectory comparison before relying on it.
+**Anime-style checkpoints: use HSWQ v1.2.** Many anime-style checkpoints already collapse to 0.9 or below in mean final cosine at the plain all-INT8 stage (native ConvRot INT8), and the HSWQ v1.0 sensitivity protection does not lift them past the 0.95 gate. For anime-style checkpoints use the **HSWQ v1.2 reverse** path (`moss/diag_impact_v2.py` → `moss/hswq_convrot_int8_moss_v1.2.py --impact ... --keep_sensitive K`) and revert a larger number of layers to fp16. Check the checkpoint with the 25-seed trajectory comparison before relying on it.
 
-**Recommended path by checkpoint style:** for realistic-photo checkpoints use **HSWQ v1.0** (`moss/hswq_convrot_int8_moss_v1.0.py`, `--keep_sensitive`); for anime-style checkpoints use the **HSWQ v1.2 reverse** path (`moss/diag_impact_v2.py` → `moss/gen_reverse_int8.py`, or `--impact` + `--keep_sensitive K`), reverting **a larger number of layers to fp16** than for a realistic-photo checkpoint.
+**Recommended path by checkpoint style:** for realistic-photo checkpoints use **HSWQ v1.0** (`moss/hswq_convrot_int8_moss_v1.0.py`, `--keep_sensitive`); for anime-style checkpoints use the **HSWQ v1.2 reverse** path (`moss/diag_impact_v2.py` → `moss/hswq_convrot_int8_moss_v1.2.py --impact ... --keep_sensitive K`), reverting **a larger number of layers to fp16** than for a realistic-photo checkpoint.
 
 ## Clone the repository
 
@@ -174,7 +174,7 @@ re-measured per checkpoint and are not inherited from the native run.
 
 ---
 
-## HSWQ v1.2 — trajectory-impact reverse (`moss/hswq_convrot_int8_moss_v1.2.py`, `moss/diag_impact_v2.py`, `moss/gen_reverse_int8.py`)
+## HSWQ v1.2 — trajectory-impact reverse (`moss/hswq_convrot_int8_moss_v1.2.py`, `moss/diag_impact_v2.py`)
 
 HSWQ v1.2 is the **reverse** method for this family: it ranks every ConvRot-eligible layer by its
 measured **trajectory impact** and returns the most sensitive layers from ConvRot INT8 to their
@@ -182,7 +182,7 @@ original bf16/fp16 dtype. It does not build a W4A8 pack; the output is the same 
 layout (protected layers in their original dtype, the rest `int8_tensorwise` with the ConvRot
 stamp).
 
-**For anime-style checkpoints this reverse path is recommended, reverting a larger number of layers to fp16 than for a realistic-photo checkpoint** (increase `K` in `gen_reverse_int8.py` or `--keep_sensitive K`).
+**For anime-style checkpoints this reverse path is recommended, reverting a larger number of layers to fp16 than for a realistic-photo checkpoint** (increase `K` via `--keep_sensitive K`).
 
 **The ranking (`moss/diag_impact_v2.py`).** One candidate layer at a time is replaced by the
 runtime W8A8 ConvRot INT8 operator - the layer's actual forward (`torch.ops.comfy_kitchen.int8_linear`
@@ -205,43 +205,31 @@ measurement. `--perturbation weight_only` is the old weight-only injection kept 
 it at the `w8a8` default for v1.2 packs (the json records `"perturbation": "w8a8"`). The MOSS-Image
 signature is verified first (fatal if missing).
 
-**The reverse (`moss/gen_reverse_int8.py`).** Start from the complete all-INT8 ConvRot pack and
-revert the **K highest-impact layers** (impact sorted descending = most sensitive first) back to
-bf16/fp16:
-
-```bash
-python "moss/gen_reverse_int8.py" 30 "<moss>_hswq_convrot_int8_s30.safetensors" "<path-to-unet>/<moss>_convrot_int8_all.safetensors" "impact/impact_<stem>.json" --fp16 "<path-to-unet>/<moss>.safetensors" --out-dir "<path-to-unet>"
-```
-
-`--fp16` is the original base checkpoint and is required: the reverted layers take their original
-weight from it (original dtype, bf16 or fp16), their `.weight_scale` and `.comfy_quant` are
-removed, the layer is dropped from `_quantization_metadata.layers`, and a `.bias` carried by the
-base is restored with the weight (this also undoes a Card 1 bias delta on a reverted layer). Every
-other layer keeps the source pack's int8 weight, scale and stamp unchanged. The builder reads only
-the `impacts` map of the json.
-
-**The all-INT8 pack (`moss/hswq_convrot_int8_moss_v1.2.py`).** With `--keep_sensitive 0` (default)
-the v1.2 converter writes the complete all-INT8 ConvRot pack the reverse reads:
-
-```bash
-python "moss/hswq_convrot_int8_moss_v1.2.py" --model "<path-to-unet>/<moss>.safetensors" --output "<path-to-unet>/<moss>_convrot_int8_all.safetensors"
-```
-
-**One-pass form.** The same protection can be produced directly by the v1.2 converter with
-`--impact <impact.json>` and `--keep_sensitive K`: after the ConvRot INT8 pass it reverts the top K
-highest-impact layers to their original dtype:
+**The converter (`moss/hswq_convrot_int8_moss_v1.2.py`).** With `--impact <impact.json>` and
+`--keep_sensitive K` the v1.2 converter converts to ConvRot INT8 and then reverts the **K
+highest-impact layers** (impact sorted descending = most sensitive first) back to bf16/fp16:
 
 ```bash
 python "moss/hswq_convrot_int8_moss_v1.2.py" --model "<path-to-unet>/<moss>.safetensors" --output "<path-to-unet>/<moss>_hswq_convrot_int8_s30.safetensors" --impact "impact/impact_<stem>.json" --keep_sensitive 30
+```
+
+The reverted layers take their original weight from the input checkpoint (original dtype, bf16 or
+fp16), their `.weight_scale` and `.comfy_quant` are removed, the layer is dropped from
+`_quantization_metadata.layers`, and a `.bias` carried by the base is restored with the weight
+(this also undoes a Card 1 bias delta on a reverted layer). Every other layer keeps the
+`int8_tensorwise` ConvRot stamp and scale.
+
+With `--keep_sensitive 0` (default) the converter writes the complete all-INT8 ConvRot pack:
+
+```bash
+python "moss/hswq_convrot_int8_moss_v1.2.py" --model "<path-to-unet>/<moss>.safetensors" --output "<path-to-unet>/<moss>_convrot_int8_all.safetensors"
 ```
 
 `--keep_sensitive K` without `--impact` is an error in v1.2 (the ranking source is the diag json;
 the DualMonitor × HistMSE composite ranking is the v1.0 path). The impact json must come from
 `moss/diag_impact_v2.py`; a json whose `perturbation` is not `w8a8` prints a `WARN` and is not a
 v1.2 result. `--bias_correction` (Card 1) and `--calib_file` / `--clip_path` / `--comfy_path` remain
-available on the v1.2 converter for calibration; DualMonitor then runs for Card 1 only. When the
-all-INT8 source pack has been bias-corrected, a layer reverted by `gen_reverse_int8.py` gets its
-original bias back with the weight.
+available on the v1.2 converter for calibration; DualMonitor then runs for Card 1 only.
 
 `K` is a per-checkpoint search value; an HSWQ v1.2 pack carries **185 − min(K, 185)** INT8
 layers. Gate the output with the 25-seed trajectory comparison before publishing it.

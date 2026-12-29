@@ -6,14 +6,9 @@ signature missing (the same detection ComfyUI model_detection uses for the moss_
 HSWQ ConvRot INT8 v1.2 = the W8A8 impact -> reverse flow (all-INT8 -> bf16/fp16):
   1. moss/diag_impact_v2.py    -> impact json (W8A8: weight + activation INT8 trajectory impact;
                                  mean rel-MSE per layer, ascending = safest first)
-     (gen_reverse_int8.py can also start from a complete all-INT8 pack with the same json.)
-  2. moss/gen_reverse_int8.py  -> starts from the complete all-INT8 pack and reverses the K
-                                  highest-impact layers back to bf16/fp16
-  or the same protection in this converter's one pass:
-  2'. --impact <json> --keep_sensitive K : convert to ConvRot INT8, then revert the top K
+  2. --impact <json> --keep_sensitive K : convert to ConvRot INT8, then revert the top K
       highest trajectory-impact layers to their original bf16/fp16 dtype.
-  With keep_sensitive=0 (default) this converter writes the complete all-INT8 ConvRot pack
-  that gen_reverse_int8.py starts from.
+  With keep_sensitive=0 (default) this converter writes the complete all-INT8 ConvRot pack.
 
 Pack (ComfyUI MixedPrecisionOps + comfy_kitchen TensorWiseINT8Layout):
   <layer>.weight           int8
@@ -1224,8 +1219,7 @@ def main():
             "HSWQ v1.2 reverse ranking: --keep_sensitive M needs --impact "
             "<impact json from moss/diag_impact_v2.py>; after the INT8 pass the top M "
             "highest trajectory-impact layers are reverted to their original dtype "
-            "(bf16/fp16). With keep_sensitive=0 this writes the complete all-INT8 pack "
-            "that moss/gen_reverse_int8.py reverses from. "
+            "(bf16/fp16). With keep_sensitive=0 this writes the complete all-INT8 pack. "
             "DualMonitor and calibration are one unit (run_card1_calib), Card 1 only. "
             "No structure blacklist on MOSS-Image: every ConvRot-eligible DiT "
             "Linear is packed. Card 1 = --bias_correction "
