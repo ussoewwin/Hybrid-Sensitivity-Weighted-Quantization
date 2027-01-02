@@ -47,9 +47,6 @@ _CLIP_L_PROTECT_EXACT = (
 _CLIP_G_CPROJ_RE = re.compile(
     r"^conditioner\.embedders\.1\.model\.transformer\.resblocks\.\d+\.mlp\.c_proj\.weight$"
 )
-_CLIP_G_TOKEN_PROTECT = (
-    "conditioner.embedders.1.model.token_embedding.weight",
-)
 _CLIP_G_OUTPROJ_PROTECT = {
     "conditioner.embedders.1.model.transformer.resblocks.2.attn.out_proj.weight",
     "conditioner.embedders.1.model.transformer.resblocks.29.attn.out_proj.weight",
@@ -59,8 +56,6 @@ _CLIP_G_OUTPROJ_PROTECT = {
 def is_protected_clip_weight(key: str) -> bool:
     """True if this CLIP weight must stay FP16 (rule-based protection set)."""
     if key in _CLIP_L_PROTECT_EXACT:
-        return True
-    if key in _CLIP_G_TOKEN_PROTECT:
         return True
     if key in _CLIP_G_OUTPROJ_PROTECT:
         return True
