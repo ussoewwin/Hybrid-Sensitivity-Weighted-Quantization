@@ -554,6 +554,81 @@ def print_sage2_attn_stats() -> None:
 # Trajectory capture
 # ---------------------------------------------------------------------------
 
+
+def _model_fingerprint(model_patcher):
+    """Small fingerprint of the loaded diffusion weights (to prove whether fp16 and int8 actually differ)."""
+    net = getattr(model_patcher, "model", model_patcher)
+    out = {}
+    try:
+        from comfy.quant_ops import QuantizedTensor
+    except Exception:
+        QuantizedTensor = ()
+    n_qt = 0
+    n_int8_raw = 0
+    n_lin_total = 0
+    for name, m in net.named_modules():
+        w = getattr(m, "weight", None)
+        if w is None or not hasattr(w, "numel"):
+            continue
+        n_lin_total += 1
+        if isinstance(w, QuantizedTensor) or isinstance(getattr(w, "data", None), QuantizedTensor):
+            n_qt += 1
+        elif getattr(w, "dtype", None) == torch.int8:
+            n_int8_raw += 1
+    # pick a few named 2D Linear weights
+    picked = []
+    for name, m in net.named_modules():
+        w = getattr(m, "weight", None)
+        if w is None or not hasattr(w, "numel") or w.numel() == 0:
+            continue
+        if getattr(w, "ndim", 0) == 2 and len(picked) < 5:
+            q = getattr(w, "data", w)
+            try:
+                f = q.dequantize().float() if hasattr(q, "dequantize") else q.float()
+                stat = (float(f.float().abs().mean()), tuple(f.shape), str(getattr(w, "dtype", type(w))))
+            except Exception as e:
+                stat = (float("nan"), str(type(q)), str(e))
+            picked.append((name, stat))
+    out = {
+        "modules_with_weight": n_lin_total,
+        "quantized_tensor_weights": n_qt,
+        "raw_int8_weights": n_int8_raw,
+        "samples": picked,
+    }
+    print(f"  [BENCH][fingerprint] modules={n_lin_total} QuantizedTensor={n_qt} raw_int8={n_int8_raw}", flush=True)
+    for name, st in picked:
+        print(f"    {name}: {st}", flush=True)
+    return out
+
+
+def _first_forward_probe(model_patcher, seed, height, width, ctx, y):
+    """One deterministic apply_model call on a fixed (x, t, context, y)."""
+    import comfy.model_management as mm
+    mm.load_models_gpu([model_patcher])
+    inner = model_patcher.model
+    dev = model_patcher.load_device
+    g = torch.Generator(device="cpu").manual_seed(seed)
+    x = torch.randn((2, 4, height // 8, width // 8), generator=g).to(dev, dtype=torch.float16)
+    t = torch.full((2,), 0.5, device=dev, dtype=torch.float32)
+    kwargs = {"c_crossattn": ctx.to(dev)}
+    if y is not None:
+        kwargs["y"] = y.to(dev)
+    with torch.no_grad():
+        o = inner.apply_model(x, t, **kwargs)
+    return o.detach().float().cpu()
+
+
+def _extract_pos(positive, dev):
+    """Return (ctx, y) tensors from an encode_from_tokens_scheduled result."""
+    c0 = positive[0]
+    cond = c0[0] if isinstance(c0, (tuple, list)) else c0
+    meta = c0[1] if isinstance(c0, (tuple, list)) and len(c0) > 1 and isinstance(c0[1], dict) else {}
+    y = meta.get("pooled_output")
+    ctx = cond.to(dev) if hasattr(cond, "to") else cond
+    y = y.to(dev) if hasattr(y, "to") else None
+    return ctx, y
+
+
 def run_trajectory(model, positive, negative, latent, *, seed, steps, cfg,
                    sampler_name, scheduler):
     """Full denoising; returns (per_step_x, per_step_x0, final_sample)."""
@@ -662,6 +737,11 @@ def main() -> int:
         )
         positive = clip.encode_from_tokens_scheduled(clip.tokenize(args.prompt))
         negative = clip.encode_from_tokens_scheduled(clip.tokenize(args.negative))
+        # Record fp16 model weight fingerprints + first-forward probe input/output
+        fp16_fp = _model_fingerprint(fp16)
+        _ctx_f, _y_f = _extract_pos(positive, torch.device("cpu"))
+        probe_f = _first_forward_probe(fp16, seeds[0], args.height, args.width, _ctx_f, _y_f)
+
         for s in seeds:
             print(f"[FP16] seed {s}")
             t0 = __import__("time").perf_counter()
@@ -671,6 +751,10 @@ def main() -> int:
             )
             times_fp16.append(__import__("time").perf_counter() - t0)
             fp16_runs[s] = (xs, x0s, final.detach().float().cpu())
+            if s == seeds[0] and len(xs) >= 2:
+                print(f"  [BENCH][diag] fp16 step1 x-MSE vs self: {_mse(xs[0], xs[0]):.3e} "
+                      f"step1->step2 x-MSE: {_mse(xs[0], xs[1]):.3e} "
+                      f"x0 step1->step2 MSE: {_mse(x0s[0], x0s[1]):.3e}", flush=True)
         del fp16, clip, vae
         _hard_free_vram()
         print("  [Offload] FP16 checkpoint unloaded.")
@@ -739,12 +823,34 @@ def main() -> int:
                 )
                 times_int8.append(__import__("time").perf_counter() - t0)
                 int8_runs[s] = (xs, x0s, final.detach().float().cpu())
+                if s == seeds[0] and len(xs) >= 2:
+                    print(f"  [BENCH][diag] int8 step1->step2 x-MSE: {_mse(xs[0], xs[1]):.3e} "
+                          f"x0 step1->step2 MSE: {_mse(x0s[0], x0s[1]):.3e}", flush=True)
+            if seeds[0] in fp16_runs and seeds[0] in int8_runs:
+                _fxs, _fx0s, _ = fp16_runs[seeds[0]]
+                _nxs, _nx0s, _ = int8_runs[seeds[0]]
+                for _i in (0, 1, min(4, len(_fxs) - 1), len(_fxs) - 1):
+                    print(f"  [BENCH][diag] seed {seeds[0]} step {_i + 1}: "
+                          f"x-MSE={_mse(_fxs[_i], _nxs[_i]):.6e} x0-MSE={_mse(_fx0s[_i], _nx0s[_i]):.6e}",
+                          flush=True)
         finally:
             registry.get_implementation = _orig_get_impl
             if args.attention == "sage2":
                 unset_sage2_attention()
                 print_sage2_attn_stats()
         print(f"  [BENCH] INT8 linear kernel calls during INT8 trajectories: {int8_linear_calls[0]}",
+              flush=True)
+        int8_fp = _model_fingerprint(int8)
+        # Run int8 apply_model on BOTH the fp16 conditioning and the int8 conditioning
+        probe_i_shared = _first_forward_probe(int8, seeds[0], args.height, args.width, _ctx_f, _y_f)
+        _ctx_i, _y_i = _extract_pos(positive8, torch.device("cpu"))
+        probe_i_own = _first_forward_probe(int8, seeds[0], args.height, args.width, _ctx_i, _y_i)
+        print(f"  [BENCH][probe] fp16.apply_model vs int8.apply_model (SAME fp16 conditioning): "
+              f"MSE={_mse(probe_f, probe_i_shared):.6e} cos={_cos(probe_f, probe_i_shared):.8f}", flush=True)
+        print(f"  [BENCH][probe] fp16.apply_model vs int8.apply_model (int8 own conditioning): "
+              f"MSE={_mse(probe_f, probe_i_own):.6e} cos={_cos(probe_f, probe_i_own):.8f}", flush=True)
+        print(f"  [BENCH][probe] conditioning fp16 vs int8 CLIP: "
+              f"ctx-MSE={_mse(_ctx_f, _ctx_i):.6e} y-MSE={(_mse(_y_f, _y_i) if _y_f is not None and _y_i is not None else -1):.6e}",
               flush=True)
         if n_int8_layers > 0 and int8_linear_calls[0] == 0:
             raise RuntimeError(
