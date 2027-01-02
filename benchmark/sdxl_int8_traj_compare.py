@@ -607,39 +607,42 @@ def _model_fingerprint(model_patcher):
     return picked
 
 
-def _first_forward_probe(model_patcher, seed, height, width, ctx, y):
-    """One deterministic apply_model call on a fixed (x, t, context, y)."""
-    import comfy.model_management as mm
-    mm.load_models_gpu([model_patcher])
-    inner = model_patcher.model
-    dev = model_patcher.load_device
-    g = torch.Generator(device="cpu").manual_seed(seed)
-    x = torch.randn((2, 4, height // 8, width // 8), generator=g).to(dev, dtype=torch.float16)
-    t = torch.full((2,), 0.5, device=dev, dtype=torch.float32)
-    def _rep(t2, n):
-        t2 = t2.to(dev)
-        if t2.shape[0] == n:
-            return t2
-        if t2.shape[0] == 1:
-            return t2.expand(n, *t2.shape[1:]).contiguous()
-        return t2[:n].contiguous()
-    kwargs = {"c_crossattn": _rep(ctx, x.shape[0])}
-    if y is not None:
-        kwargs["y"] = _rep(y, x.shape[0])
-    with torch.no_grad():
-        o = inner.apply_model(x, t, **kwargs)
-    return o.detach().float().cpu()
-
-
-def _extract_pos(positive, dev):
-    """Return (ctx, y) tensors from an encode_from_tokens_scheduled result."""
-    c0 = positive[0]
-    cond = c0[0] if isinstance(c0, (tuple, list)) else c0
-    meta = c0[1] if isinstance(c0, (tuple, list)) and len(c0) > 1 and isinstance(c0[1], dict) else {}
-    y = meta.get("pooled_output")
-    ctx = cond.to(dev) if hasattr(cond, "to") else cond
-    y = y.to(dev) if hasattr(y, "to") else None
-    return ctx, y
+def _file_weight_probe(path):
+    """Inspect the safetensors file itself: prefix, tensor count, non-zero of sample 2D weights."""
+    from safetensors import safe_open
+    import json as _json
+    with safe_open(path, framework="pt", device="cpu") as f:
+        keys = list(f.keys())
+        prefix = ""
+        for cand in ("model.diffusion_model.", "diffusion_model."):
+            if any(k.startswith(cand) for k in keys):
+                prefix = cand
+                break
+        samples = []
+        total_2d = 0
+        nonzero_2d = 0
+        abs_sum = 0.0
+        for k in keys:
+            if not k.startswith(prefix) or not k.endswith(".weight"):
+                continue
+            t = f.get_tensor(k)
+            if t.ndim != 2 or t.dtype not in (torch.float16, torch.bfloat16, torch.float32):
+                continue
+            total_2d += 1
+            nf = t.float()
+            n = int(torch.count_nonzero(nf).item())
+            if n > 0:
+                nonzero_2d += 1
+            abs_sum += float(nf.abs().mean())
+            if len(samples) < 5:
+                samples.append((k, tuple(t.shape), n, round(float(nf.abs().mean()), 8)))
+        meta = f.metadata() or {}
+        print(f"  [BENCH][file] {os.path.basename(path)}: keys={len(keys)} unet_prefix={prefix!r} "
+              f"float_2d_weights={total_2d} nonzero_layers={nonzero_2d} "
+              f"mean_abs_avg={(abs_sum / total_2d if total_2d else 0):.6f} "
+              f"has_quant_meta={'_quantization_metadata' in meta}", flush=True)
+        for nm, sh, n, m in samples:
+            print(f"    file {nm}: shape={sh} nonzero={n} abs_mean={m}", flush=True)
 
 
 def run_trajectory(model, positive, negative, latent, *, seed, steps, cfg,
@@ -738,6 +741,10 @@ def main() -> int:
     saved_argv = _clear_argv_for_comfy()
     try:
         # --- FP16 baseline (ComfyUI ops; INT8 patches only arm INT8 tensors) ---
+        print("[BENCH][file] source safetensors check:")
+        _file_weight_probe(args.fp16)
+        _file_weight_probe(args.int8_path)
+
         print("[FP16] loading checkpoint...")
         fp16, clip, vae = _load_checkpoint(args.fp16)
         latent = {"samples": torch.zeros(
@@ -752,8 +759,6 @@ def main() -> int:
         negative = clip.encode_from_tokens_scheduled(clip.tokenize(args.negative))
         # Record fp16 model weight fingerprints + first-forward probe input/output
         fp16_fp = _model_fingerprint(fp16)
-        _ctx_f, _y_f = _extract_pos(positive, torch.device("cpu"))
-        probe_f = _first_forward_probe(fp16, seeds[0], args.height, args.width, _ctx_f, _y_f)
 
         for s in seeds:
             print(f"[FP16] seed {s}")
@@ -855,17 +860,6 @@ def main() -> int:
         print(f"  [BENCH] INT8 linear kernel calls during INT8 trajectories: {int8_linear_calls[0]}",
               flush=True)
         int8_fp = _model_fingerprint(int8)
-        # Run int8 apply_model on BOTH the fp16 conditioning and the int8 conditioning
-        probe_i_shared = _first_forward_probe(int8, seeds[0], args.height, args.width, _ctx_f, _y_f)
-        _ctx_i, _y_i = _extract_pos(positive8, torch.device("cpu"))
-        probe_i_own = _first_forward_probe(int8, seeds[0], args.height, args.width, _ctx_i, _y_i)
-        print(f"  [BENCH][probe] fp16.apply_model vs int8.apply_model (SAME fp16 conditioning): "
-              f"MSE={_mse(probe_f, probe_i_shared):.6e} cos={_cos(probe_f, probe_i_shared):.8f}", flush=True)
-        print(f"  [BENCH][probe] fp16.apply_model vs int8.apply_model (int8 own conditioning): "
-              f"MSE={_mse(probe_f, probe_i_own):.6e} cos={_cos(probe_f, probe_i_own):.8f}", flush=True)
-        print(f"  [BENCH][probe] conditioning fp16 vs int8 CLIP: "
-              f"ctx-MSE={_mse(_ctx_f, _ctx_i):.6e} y-MSE={(_mse(_y_f, _y_i) if _y_f is not None and _y_i is not None else -1):.6e}",
-              flush=True)
         if n_int8_layers > 0 and int8_linear_calls[0] == 0:
             raise RuntimeError(
                 f"Pack has {n_int8_layers} int8_tensorwise layers, but comfy_kitchen "
