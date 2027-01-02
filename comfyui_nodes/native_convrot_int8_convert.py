@@ -1,13 +1,10 @@
 """ComfyUI node: quantize a loaded Z Image (NextDiT) UNet to native ConvRot INT8.
 
 .model_type dropdown: Z Image / Qwen Image Edit / Krea2 / SDXL / SD1.5.
-SDXL follows sdxl/native_convert_int8_sdxl.py exactly:
-  ConvRot (Linear+Conv2d) + per-channel pack for BOTH 2D and 4D
-  (quantize_int8_channelwise == script pack_channelwise; the amax clamp in
-  the script is an identity because amax is the per-channel max abs).
-  Benchmark: integrated in-node traj bench, 25 deterministic seeds
-  (42,137,849,...,4195820371), steps=25, cfg=7.0, dpmpp_2m/karras, 1024x1024,
-  4-channel latent (fix_empty_latent_channels normalizes).
+SDXL delegates the conversion and the bench to sdxl/native_convert_int8_sdxl.py
+  (UNet + CLIP ConvRot INT8 with the rule-based FP16 protection, 25-seed traj
+  bench). The node does not re-quantize the CLIP itself: the script is the
+  single SDXL implementation, so the node cannot drift from it.
 
 Connects to the standard UNet loader's MODEL output (no file-path input).
 Extracts the diffusion-model weights in-memory, quantizes them with the same
@@ -447,7 +444,8 @@ def _quantize_state_dict(
     model_type: str = "Z Image",
     k2=None,
 ):
-    """In-memory ConvRot INT8 packing (supports Z Image, Qwen Image Edit, Krea2, SDXL, SD1.5, MOSS-Image)."""
+    """In-memory ConvRot INT8 packing (supports Z Image, Qwen Image Edit, Krea2, SD1.5,
+    MOSS-Image). SDXL does not go through this: it delegates to sdxl/native_convert_int8_sdxl.py."""
     if model_type == "Krea2":
         if k2 is None:
             k2 = _load_krea2_native_int8()
@@ -458,7 +456,6 @@ def _quantize_state_dict(
     new_sd = {}
     meta_layers = {}
     n_linear = n_conv2d = n_plain = n_kept = 0
-    is_sdxl = model_type == "SDXL"
     is_sd15 = model_type == "SD1.5"
     moss = model_type == "MOSS-Image"
     moss_total = len(sd) if moss else 0
@@ -491,7 +488,7 @@ def _quantize_state_dict(
                     flush=True,
                 )
         # Drop embedded VAE (first_stage_model.*) for SD1.5/SDXL to minimize file size
-        if (is_sd15 or is_sdxl) and key.startswith("first_stage_model."):
+        if is_sd15 and key.startswith("first_stage_model."):
             continue
 
         if model_type == "Qwen Image Edit" and _is_qwen_blacklisted(key):
@@ -519,7 +516,7 @@ def _quantize_state_dict(
                 h = build_hadamard(gs, device="cpu")
                 w = rotate_weight(w, h, gs)
                 # SDXL and SD1.5 pack ConvRot Linear per-channel (pack_channelwise).
-                q, scale = quantize_int8_channelwise(w) if (is_sdxl or is_sd15) else quantize_int8_rowwise(w)
+                q, scale = quantize_int8_channelwise(w) if is_sd15 else quantize_int8_rowwise(w)
                 conf = {"format": "int8_tensorwise", "convrot": True,
                         "convrot_groupsize": int(gs)}
                 n_linear += 1
@@ -567,90 +564,6 @@ def _plain_pack(w, per_channel_int8):
     if per_channel_int8:
         return quantize_int8_channelwise(w)
     return quantize_int8_tensorwise(w)
-
-
-# ---------------------------------------------------------------------------
-# SDXL CLIP FP16 protection rule (model-independent; measured across
-# waiIllustrious / waiREALCN / animemix / bluePencil - risk metrics kurtosis /
-# outlier_ratio identical). Protected Linear weights stay FP16; the rest of the
-# CLIP is FULL ConvRot INT8. Keys are the pack-space names
-# (conditioner.embedders.*).
-# ---------------------------------------------------------------------------
-import re as _re
-
-_SDXL_CLIP_L_PROTECT_EXACT = (
-    "conditioner.embedders.0.transformer.text_model.embeddings.token_embedding.weight",
-    "conditioner.embedders.0.transformer.text_model.embeddings.position_embedding.weight",
-    "conditioner.embedders.0.transformer.text_model.encoder.layers.0.mlp.fc1.weight",
-    "conditioner.embedders.0.transformer.text_model.encoder.layers.0.mlp.fc2.weight",
-)
-_SDXL_CLIP_G_CPROJ_RE = _re.compile(
-    r"^conditioner\.embedders\.1\.model\.transformer\.resblocks\.\d+\.mlp\.c_proj\.weight$"
-)
-_SDXL_CLIP_G_OUTPROJ_PROTECT = {
-    "conditioner.embedders.1.model.transformer.resblocks.2.attn.out_proj.weight",
-    "conditioner.embedders.1.model.transformer.resblocks.29.attn.out_proj.weight",
-}
-
-
-def _is_protected_sdxl_clip_weight(key: str) -> bool:
-    """True if this SDXL CLIP weight must stay FP16 (rule-based protection set)."""
-    if key in _SDXL_CLIP_L_PROTECT_EXACT:
-        return True
-    if key in _SDXL_CLIP_G_OUTPROJ_PROTECT:
-        return True
-    if _SDXL_CLIP_G_CPROJ_RE.match(key):
-        return True
-    return False
-
-
-
-def _clip_internal_to_pack_key(k: str):
-    """Map a CLIP.get_sd() internal key (clip_l. / clip_g.) to the pack-space
-    name (conditioner.embedders.{0,1}), inverting SDXL.process_clip_state_dict.
-
-    clip_l: clip_l.transformer.* -> conditioner.embedders.0.transformer.*  (plain)
-    clip_g: clip_g.transformer.text_model.* -> conditioner.embedders.1.model.transformer.*
-            (inverse of transformers_convert's text_model.encoder.layers -> resblocks)
-
-    Returns None for keys that cannot be mapped.
-    """
-    if k.startswith("clip_l.transformer."):
-        return "conditioner.embedders.0." + k[len("clip_l."):]
-    if k == "clip_l.logit_scale":
-        return "conditioner.embedders.0.logit_scale"
-    if k.startswith("clip_g."):
-        rest = k[len("clip_g."):]  # transformer.* or logit_scale or text_projection...
-        # invert transformers_convert: transformer.text_model.encoder.layers.N.* -> transformer.resblocks.N.*
-        m = _re.match(
-            r"transformer\.text_model\.encoder\.layers\.(\d+)\.(layer_norm1|layer_norm2|mlp\.fc1|mlp\.fc2|self_attn\.out_proj)(\..*)?$",
-            rest,
-        )
-        if m:
-            idx, sub, suffix = m.group(1), m.group(2), m.group(3) or ""
-            sub_map = {
-                "layer_norm1": "ln_1",
-                "layer_norm2": "ln_2",
-                "mlp.fc1": "mlp.c_fc",
-                "mlp.fc2": "mlp.c_proj",
-                "self_attn.out_proj": "attn.out_proj",
-            }
-            return (
-                f"conditioner.embedders.1.model.transformer.resblocks.{idx}.{sub_map[sub]}{suffix}"
-            )
-        # whole-model renames (with optional .weight / .bias suffix)
-        for internal, pack in (
-            ("transformer.text_model.embeddings.token_embedding", "token_embedding"),
-            ("transformer.text_model.embeddings.position_embedding", "positional_embedding"),
-            ("transformer.text_model.final_layer_norm", "ln_final"),
-            ("transformer.text_projection", "text_projection"),
-        ):
-            if rest == internal or rest.startswith(internal + "."):
-                return "conditioner.embedders.1.model." + pack + rest[len(internal):]
-        if rest == "logit_scale":
-            return "conditioner.embedders.1.model.logit_scale"
-        return None
-    return None
 
 
 _BENCH_SAGE2_STATS = {
@@ -906,6 +819,118 @@ class NativeConvRotInt8Quantize:
     CATEGORY = "HSWQ/Quantize"
     OUTPUT_NODE = True
 
+    def _quantize_sdxl_native(
+        self,
+        model,
+        benchmark_prompt,
+        output_path,
+        group_size,
+        convrot,
+        per_channel_int8,
+        benchmark_attention,
+        run_benchmark,
+    ):
+        """SDXL: run sdxl/native_convert_int8_sdxl.py as a subprocess.
+
+        The script converts the UNet AND the checkpoint-embedded CLIPs
+        (ConvRot INT8, rule-based FP16 protection) and runs the 25-seed
+        trajectory bench. The node adds no CLIP quantization of its own.
+        """
+        import subprocess
+
+        script_path = os.path.join(_default_repo_root(), "sdxl", "native_convert_int8_sdxl.py")
+        if not os.path.isfile(script_path):
+            raise FileNotFoundError(f"SDXL native converter not found: {script_path}")
+
+        base_path = ""
+        if hasattr(model, "cached_patcher_init") and model.cached_patcher_init:
+            try:
+                _f0, _a0 = model.cached_patcher_init[:2]
+                if _a0 and isinstance(_a0, tuple) and isinstance(_a0[0], str):
+                    base_path = _a0[0]
+            except Exception:
+                base_path = ""
+        base_path = os.path.abspath(base_path) if base_path else ""
+        if not base_path or not os.path.isfile(base_path):
+            raise ValueError(
+                "model: cannot resolve the checkpoint path of the MODEL input. "
+                "Ensure the model is loaded from a standard checkpoint loader node. "
+                f"Got: {base_path!r}"
+            )
+
+        output_path = (output_path or "").strip()
+        original_name = os.path.splitext(os.path.basename(base_path))[0]
+        ts = int(time.time())
+        default_name = f"{original_name}_native_convrot_int8_{ts}.safetensors"
+        if not output_path:
+            output_path = os.path.join(_output_dir(), default_name)
+        output_path = os.path.abspath(output_path)
+        if os.path.isdir(output_path):
+            output_path = os.path.join(output_path, default_name)
+        out_dir = os.path.dirname(output_path)
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+
+        if benchmark_attention:
+            print(
+                "[NATIVE-SDXL] benchmark_attention=True is not applied: the delegated "
+                "script bench (benchmark/sdxl_int8_traj_compare.py) runs the FP16 "
+                "baseline and the INT8 pack both on baseline ComfyUI attention.",
+                flush=True,
+            )
+
+        env = dict(os.environ)
+        _conf = env.get("PYTORCH_CUDA_ALLOC_CONF", "")
+        if _conf and "backend:" in _conf:
+            env["PYTORCH_CUDA_ALLOC_CONF"] = ",".join(
+                p for p in (x.strip() for x in _conf.split(","))
+                if x and not x.startswith("backend:")
+            )
+
+        cmd = [
+            sys.executable, script_path,
+            "--model", base_path,
+            "--output", output_path,
+            "--groupsize", str(int(group_size)),
+            "--convrot" if convrot else "--no-convrot",
+        ]
+        if per_channel_int8:
+            cmd.append("--per_channel_int8")
+        cmd.append("--bench" if run_benchmark else "--no-bench")
+
+        print("[NATIVE-SDXL] " + " ".join(cmd), flush=True)
+        proc = subprocess.Popen(
+            cmd, cwd=_default_repo_root(), env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+            errors="replace", bufsize=1,
+        )
+        out_lines = []
+        try:
+            for _l in proc.stdout:
+                _l = _l.rstrip("\n")
+                out_lines.append(_l)
+                print(_l, flush=True)
+            proc.wait()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        if proc.returncode != 0:
+            raise RuntimeError(
+                "SDXL native ConvRot INT8 conversion failed (exit "
+                + str(proc.returncode) + "). Tail:\n" + "\n".join(out_lines[-40:])
+            )
+
+        report = [
+            f"Saved: {output_path}",
+            _summarize(output_path),
+            "SDXL conversion delegated to sdxl/native_convert_int8_sdxl.py "
+            "(UNet + CLIP ConvRot INT8, rule-based FP16 protection); the node "
+            "re-quantized nothing itself.",
+        ]
+        report.extend(out_lines[-80:])
+        return (output_path, "\n".join(report))
+
     def quantize(
         self,
         model_type,
@@ -918,12 +943,26 @@ class NativeConvRotInt8Quantize:
         per_channel_int8,
         benchmark_attention,
         run_benchmark,
-        quantize_clip=True,  # SDXL branch default (UI input removed; SD1.5 no longer uses CLIP INT8)
         vae=None,
         moss_clip_path="",
         **kwargs,
     ):
         import torch
+
+        if model_type == "SDXL":
+            # SDXL: delegate conversion (UNet + CLIP) and the 25-seed bench to
+            # sdxl/native_convert_int8_sdxl.py. The node does not re-quantize
+            # the CLIP itself - the script is the single implementation.
+            return self._quantize_sdxl_native(
+                model,
+                benchmark_prompt,
+                output_path,
+                group_size,
+                convrot,
+                per_channel_int8,
+                benchmark_attention,
+                run_benchmark,
+            )
 
         group_size = int(group_size)
         if not _is_power_of_4(group_size):
@@ -960,9 +999,6 @@ class NativeConvRotInt8Quantize:
         )
 
         # SD1.5: the checkpoint-embedded CLIP stays in FP16 (CLIP INT8 path removed).
-        clip_convrot_count = 0
-        clip_plain_count = 0
-        clip_kept_count = 0
         if model_type == "SD1.5" and clip is not None:
             clip_sd = None
             if hasattr(clip, "get_sd") and callable(clip.get_sd):
@@ -979,80 +1015,6 @@ class NativeConvRotInt8Quantize:
                     else:
                         key = "cond_stage_model." + k
                     new_sd[key] = tensor.detach().cpu()
-
-        elif model_type == "SDXL" and clip is not None:
-            # SDXL: CLIP-L + CLIP-G ConvRot INT8 with the rule-based FP16
-            # protection set. clip.get_sd() returns internal names
-            # (clip_l. / clip_g.), which are mapped back to the pack-space
-            # conditioner.embedders.{0,1} names so the SDXL loader's CLIP
-            # metadata path (nodes/sdxl_convrot_int8/sdxl_clip_quant.py) consumes
-            # them, and so transformers_convert restructures them on load.
-            clip_sd = None
-            if hasattr(clip, "get_sd") and callable(clip.get_sd):
-                clip_sd = clip.get_sd()
-            elif hasattr(clip, "cond_stage_model"):
-                clip_sd = clip.cond_stage_model.state_dict()
-
-            if clip_sd:
-                if not quantize_clip:
-                    for k, tensor in sorted(clip_sd.items()):
-                        key = _clip_internal_to_pack_key(k)
-                        if key is not None:
-                            new_sd[key] = tensor.detach().cpu()
-                            clip_kept_count += 1
-                else:
-                    h_cache = {}
-                    for k, tensor in sorted(clip_sd.items()):
-                        key = _clip_internal_to_pack_key(k)
-                        if key is None:
-                            continue
-                        is_linear_weight = (
-                            key.endswith(".weight")
-                            and tensor.ndim == 2
-                            and "embedding" not in key
-                            and tensor.dtype in (torch.float16, torch.float32, torch.bfloat16)
-                        )
-                        if not is_linear_weight:
-                            new_sd[key] = tensor.detach().cpu()
-                            clip_kept_count += 1
-                            continue
-
-                        if _is_protected_sdxl_clip_weight(key):
-                            # Rule-based FP16 protection: keep the raw float weight.
-                            new_sd[key] = tensor.detach().cpu()
-                            clip_kept_count += 1
-                            continue
-
-                        w = tensor.float().cpu()
-                        module_key = key[:-len(".weight")]
-                        conf = {"format": "int8_tensorwise"}
-
-                        if convrot:
-                            gs = convrot_group_size_for_features(w.shape[1], group_size)
-                            if gs is not None:
-                                if gs not in h_cache:
-                                    h_cache[gs] = build_hadamard(gs, device="cpu")
-                                w_rot = rotate_weight(w, h_cache[gs], gs)
-                                q, scale = quantize_int8_channelwise(w_rot)
-                                conf = {
-                                    "format": "int8_tensorwise",
-                                    "convrot": True,
-                                    "convrot_groupsize": int(gs),
-                                }
-                                clip_convrot_count += 1
-                            else:
-                                q, scale = _plain_pack(w, per_channel_int8)
-                                conf = {"format": "int8_tensorwise"}
-                                clip_plain_count += 1
-                        else:
-                            q, scale = _plain_pack(w, per_channel_int8)
-                            conf = {"format": "int8_tensorwise"}
-                            clip_plain_count += 1
-
-                        new_sd[key] = q
-                        new_sd[f"{module_key}.weight_scale"] = scale
-                        new_sd[f"{module_key}.comfy_quant"] = encode_comfy_quant(conf)
-                        meta_layers[module_key] = dict(conf)
 
         from safetensors.torch import save_file
 
@@ -1292,7 +1254,6 @@ class NativeConvRotInt8Quantize:
                 positive = clip.encode_from_tokens_scheduled(tokens)
                 negative = clip.encode_from_tokens_scheduled(clip.tokenize(""))
 
-                is_sdxl = (model_type == "SDXL")
                 is_sd15 = (model_type == "SD1.5")
                 steps = 12
                 cfg = 2.5
@@ -1302,15 +1263,7 @@ class NativeConvRotInt8Quantize:
                 scheduler = "simple"
                 latent_channels = 16
                 width, height = 1024, 1024
-                if is_sdxl:
-                    steps = 25
-                    cfg = 7.0
-                    num_seeds = 25
-                    sampler_name = "dpmpp_2m"
-                    scheduler = "karras"
-                    latent_channels = 4
-                    seeds = list(_SDXL_TRAJ_SEEDS)
-                elif is_sd15:
+                if is_sd15:
                     steps = 25
                     cfg = 7.0
                     num_seeds = 25
@@ -1473,7 +1426,7 @@ class NativeConvRotInt8Quantize:
                     line = f"[{i+1}/{num_seeds} | Seed {s}] FP16: {t_fp16_list[i]:.2f}s | INT8: {t_int8_list[i]:.2f}s | MSE: {mse_val:.4f} | Cosine: {cos_val:.4f} | max-drop: {max_drop:.4f} | {verdict}"
                     report.append(line)
 
-                if is_sdxl or is_sd15:
+                if is_sd15:
                     report.append("\n--- Multi-seed summary ---")
                     report.append(f"{'seed':>8} {'final-cos':>10} {'final-mse':>12} {'max-drop':>9} {'verdict':>22}")
                     for r in final_rows:
