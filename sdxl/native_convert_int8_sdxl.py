@@ -384,52 +384,51 @@ def quantize_sdxl_clip(state_dict, quant_meta_layers, *, enable_convrot,
                        group_size, per_channel_int8,
                        build_hadamard, rotate_weight,
                        convrot_group_size_for_features):
-    """Quantize the checkpoint-embedded SDXL CLIPs (conditioner.embedders.*) to
-    FULL ConvRot INT8, keeping the rule-based FP16 protection set.
+    """SDXL CLIP-L / CLIP-G ConvRot INT8 with the rule-based FP16 protection set.
 
-    Modifies state_dict / quant_meta_layers in place. Returns
-    (convrot_count, plain_count, protected_count, kept_count).
+    Same method as gen_reverse_int8_sdxl_v1.1.py: protected weights stay FP16;
+    other 2D weights rotate (when a power-of-4 group size fits) + per-channel pack.
     """
     h_cache = {}
     convrot_count = plain_count = protected_count = kept_count = 0
     for key in sorted(list(state_dict.keys())):
-        if not key.startswith("conditioner.embedders."):
+        if not (key.startswith("conditioner.embedders.") and key.endswith(".weight")):
             continue
-        tensor = state_dict[key]
-        if not (key.endswith(".weight") and tensor.ndim == 2):
-            kept_count += 1
-            continue
-        if tensor.dtype not in (torch.float16, torch.float32, torch.bfloat16):
+        w = state_dict[key]
+        if w.ndim != 2 or w.dtype not in (torch.float16, torch.float32, torch.bfloat16):
             kept_count += 1
             continue
         if is_protected_sdxl_clip_weight(key):
             protected_count += 1
-            continue  # stays FP16, untouched
+            continue
 
-        w = tensor.float().cpu()
         module_key = key[: -len(".weight")]
-        conf = {"format": "int8_tensorwise"}
-        if enable_convrot and convrot_group_size_for_features is not None:
-            gs = convrot_group_size_for_features(w.shape[1], group_size)
-            if gs is not None:
-                if gs not in h_cache:
-                    h_cache[gs] = build_hadamard(gs, device="cpu", dtype=torch.float32)
-                w_rot = rotate_weight(w, h_cache[gs], gs)
-                q, scale = pack_channelwise(w_rot)
-                conf = {"format": "int8_tensorwise", "convrot": True,
-                        "convrot_groupsize": int(gs)}
-                convrot_count += 1
-            else:
-                q, scale = (pack_channelwise(w) if per_channel_int8 else pack_tensorwise(w))
-                plain_count += 1
+        wf = w.float().cpu()
+        gs = clip_convrot_gs_for(int(wf.shape[1]), group_size) if enable_convrot else None
+        if gs is not None:
+            if gs not in h_cache:
+                h_cache[gs] = build_hadamard(gs, device="cpu", dtype=torch.float32)
+            w_rot = rotate_weight(wf, h_cache[gs], gs)
+            q, scale = pack_channelwise(w_rot)
+            conf = {"format": "int8_tensorwise", "convrot": True,
+                    "convrot_groupsize": int(gs)}
+            convrot_count += 1
         else:
-            q, scale = (pack_channelwise(w) if per_channel_int8 else pack_tensorwise(w))
+            q, scale = pack_channelwise(wf)
+            conf = {"format": "int8_tensorwise"}
             plain_count += 1
         state_dict[key] = q
-        state_dict[f"{module_key}.weight_scale"] = scale
-        state_dict[f"{module_key}.comfy_quant"] = _encode_comfy_quant(conf)
+        state_dict[module_key + ".weight_scale"] = scale
+        state_dict[module_key + ".comfy_quant"] = _encode_comfy_quant(conf)
         quant_meta_layers[module_key] = dict(conf)
     return convrot_count, plain_count, protected_count, kept_count
+
+
+def clip_convrot_gs_for(features: int, group: int):
+    for g in (group, group // 4, group // 16, group // 64):
+        if g >= 4 and features % g == 0 and features % 4 == 0:
+            return g
+    return None
 
 
 def run_card1_calib(

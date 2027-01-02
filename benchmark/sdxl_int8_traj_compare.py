@@ -433,10 +433,79 @@ def _hswq_sdxl_graph_executor(model):
     return ex
 
 
+def _remap_sdxl_clipg_companion_keys(sd) -> int:
+    """Move CLIP-G .comfy_quant / .weight_scale to the HF layout keys that
+    transformers_convert gives the .weight tensors (must run BEFORE
+    load_state_dict_guess_config's process_clip_state_dict)."""
+    import re as _re
+
+    prefix = "conditioner.embedders.1.model."
+    moved = 0
+    sub_map = {
+        "ln_1": "layer_norm1",
+        "ln_2": "layer_norm2",
+        "mlp.c_fc": "mlp.fc1",
+        "mlp.c_proj": "mlp.fc2",
+        "attn.out_proj": "self_attn.out_proj",
+    }
+    for k in list(sd.keys()):
+        if not k.startswith(prefix):
+            continue
+        if not (k.endswith(".comfy_quant") or k.endswith(".weight_scale")):
+            continue
+        tail = k[len(prefix):]
+        suffix = ".comfy_quant" if tail.endswith(".comfy_quant") else ".weight_scale"
+        base = tail[: -len(suffix)]
+        m = _re.match(
+            r"transformer\.resblocks\.(\d+)\.(ln_1|ln_2|mlp\.c_fc|mlp\.c_proj|attn\.out_proj)$",
+            base,
+        )
+        if m:
+            new_base = f"transformer.text_model.encoder.layers.{m.group(1)}.{sub_map[m.group(2)]}"
+        elif base == "token_embedding":
+            new_base = "transformer.text_model.embeddings.token_embedding"
+        else:
+            continue
+        dst = prefix + new_base + suffix
+        if dst != k:
+            sd[dst] = sd.pop(k)
+            moved += 1
+    return moved
+
+
+def _complete_clip_text_projection(clip) -> None:
+    """Fill CLIP-L text_projection (absent from checkpoints) so mixed_precision_ops
+    does not crash on a None weight during prompt encode."""
+    csm = getattr(clip, "cond_stage_model", None)
+    inner = getattr(csm, "clip_l", None)
+    tr = getattr(inner, "transformer", None) if inner is not None else None
+    if tr is None:
+        return
+    tp = getattr(tr, "text_projection", None)
+    if tp is None or getattr(tp, "weight", None) is not None:
+        return
+    hidden, dtype = 768, torch.float16
+    try:
+        emb = tr.text_model.embeddings.token_embedding.weight
+        hidden = int(emb.shape[1])
+        dtype = emb.dtype
+    except Exception:
+        pass
+    dev = None
+    fk = getattr(tp, "factory_kwargs", None)
+    if isinstance(fk, dict):
+        dev = fk.get("device")
+    tp.weight = torch.nn.Parameter(
+        torch.zeros((hidden, hidden), dtype=dtype, device=dev), requires_grad=False
+    )
+
+
 def _load_checkpoint(path: str):
     """Load an SDXL checkpoint ComfyUI-natively; arm INT8 Conv2d load scope only
     when the file looks like a comfy_quant INT8 pack (FP16 baseline loads unmodified)."""
+    import comfy.model_detection
     import comfy.sd
+    import comfy.utils
 
     from int8.comfy_quant_int8 import (
         checkpoint_looks_like_comfy_quant_int8,
@@ -447,10 +516,29 @@ def _load_checkpoint(path: str):
     use_int8_scope = checkpoint_looks_like_comfy_quant_int8(ckpt)
     print(f"  [BENCH] INT8 Conv2d load scope: {use_int8_scope}")
     if use_int8_scope:
+        sd, metadata = comfy.utils.load_torch_file(ckpt, return_metadata=True)
+        prefix = comfy.model_detection.unet_prefix_from_state_dict(sd)
+        sd, metadata = comfy.utils.convert_old_quants(
+            sd, model_prefix=prefix, metadata=metadata or {}
+        )
+        moved = _remap_sdxl_clipg_companion_keys(sd)
+        md_clean = dict(metadata or {})
+        md_clean.pop("_quantization_metadata", None)
+        te_opts = {"quantization_metadata": {"mixed_ops": True}}
+        print(f"  [BENCH] INT8 CLIP: quantization_metadata armed, clip_g companions remapped={moved}", flush=True)
         with _int8_quant_conv_scope():
-            out = comfy.sd.load_checkpoint_guess_config(
-                ckpt, output_vae=True, output_clip=True, embedding_directory=None
+            out = comfy.sd.load_state_dict_guess_config(
+                sd, output_vae=True, output_clip=True, embedding_directory=None,
+                model_options={}, te_model_options=te_opts, metadata=md_clean,
             )
+        if out[1] is not None:
+            _complete_clip_text_projection(out[1])
+        n_clip_q = sum(
+            1 for m in out[1].cond_stage_model.modules()
+            if getattr(m, "quant_format", None) == "int8_tensorwise"
+        ) if out[1] is not None else 0
+        print(f"  [BENCH] INT8 CLIP layers with quant_format int8_tensorwise: {n_clip_q}", flush=True)
+        return out[0], out[1], out[2]
     else:
         out = comfy.sd.load_checkpoint_guess_config(
             ckpt, output_vae=True, output_clip=True, embedding_directory=None
@@ -723,6 +811,18 @@ def main() -> int:
         # --- ConvRot INT8 (patches already applied) ---
         print("[INT8] loading checkpoint...")
         int8, clip8, vae8 = _load_checkpoint(args.int8_path)
+        # Encode conditioning with the INT8 pack's own CLIP (ConvRot INT8 layers included).
+        positive8 = clip8.encode_from_tokens_scheduled(clip8.tokenize(args.prompt))
+        negative8 = clip8.encode_from_tokens_scheduled(clip8.tokenize(args.negative))
+        try:
+            _p_ref = torch.cat([t[0] for t in positive], dim=0).float()
+            _p_new = torch.cat([t[0] for t in positive8], dim=0).float()
+            _p_ref, _p_new = _p_ref.reshape(-1), _p_new.reshape(-1)
+            _cos_p = float(torch.dot(_p_ref, _p_new) / (_p_ref.norm() * _p_new.norm() + 1e-12))
+            print(f"  [BENCH] positive conditioning cos (FP16 CLIP vs INT8 CLIP): {_cos_p:.6f}, "
+                  f"absmax FP16={float(_p_ref.abs().max()):.2f} INT8={float(_p_new.abs().max()):.2f}", flush=True)
+        except Exception as _exc:  # noqa: BLE001
+            print(f"  [BENCH] conditioning cos calc skipped: {_exc}", flush=True)
         # Bench-side CUDA-graph replay executor (measured bit-equal, 1.23-1.40x at 1024).
         try:
             _hswq_sdxl_graph_executor(int8)
@@ -735,7 +835,7 @@ def main() -> int:
             print(f"[INT8] seed {s}")
             t0 = __import__("time").perf_counter()
             xs, x0s, final = run_trajectory(
-                int8, positive, negative, latent, seed=s, steps=args.steps,
+                int8, positive8, negative8, latent, seed=s, steps=args.steps,
                 cfg=args.cfg, sampler_name=args.sampler, scheduler=args.scheduler,
             )
             times_int8.append(__import__("time").perf_counter() - t0)

@@ -32,6 +32,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import types
 
@@ -153,6 +154,77 @@ _PROTECT_PATTERNS = (
     "add_embedding.",
     "label_emb.",
 )
+
+
+# --- CLIP ConvRot INT8 (rule-based FP16 protection; same method as quantize_sdxl_clip_int8.py) ---
+
+_CLIP_L_PROTECT_EXACT = (
+    "conditioner.embedders.0.transformer.text_model.embeddings.token_embedding.weight",
+    "conditioner.embedders.0.transformer.text_model.embeddings.position_embedding.weight",
+    "conditioner.embedders.0.transformer.text_model.encoder.layers.0.mlp.fc1.weight",
+    "conditioner.embedders.0.transformer.text_model.encoder.layers.0.mlp.fc2.weight",
+)
+_CLIP_G_CPROJ_RE = re.compile(
+    r"^conditioner\.embedders\.1\.model\.transformer\.resblocks\.\d+\.mlp\.c_proj\.weight$"
+)
+_CLIP_G_OUTPROJ_PROTECT = {
+    "conditioner.embedders.1.model.transformer.resblocks.2.attn.out_proj.weight",
+    "conditioner.embedders.1.model.transformer.resblocks.29.attn.out_proj.weight",
+}
+
+
+def is_protected_clip_weight(key: str) -> bool:
+    return (
+        key in _CLIP_L_PROTECT_EXACT
+        or key in _CLIP_G_OUTPROJ_PROTECT
+        or bool(_CLIP_G_CPROJ_RE.match(key))
+    )
+
+
+def clip_convrot_gs_for(features: int, group: int):
+    for g in (group, group // 4, group // 16, group // 64):
+        if g >= 4 and features % g == 0 and features % 4 == 0:
+            return g
+    return None
+
+
+def quantize_clip_convrot_int8(sd: dict, quant_meta_layers: dict, group_size: int = 256) -> tuple[int, int, int]:
+    """Quantize SDXL CLIP-L / CLIP-G Linear weights to ConvRot INT8 in place.
+
+    Protected weights stay FP16. Unprotected 2D weights: rotate -> per-out-channel
+    INT8 -> .weight_scale + .comfy_quant + quant_meta_layers entry (same as UNet ConvRot).
+    """
+    h_cache = {}
+    converted = protected = kept = 0
+    for key in sorted(list(sd.keys())):
+        if not (key.startswith("conditioner.embedders.") and key.endswith(".weight")):
+            continue
+        module = key[: -len(".weight")]
+        w = sd[key]
+        if w.ndim != 2:
+            kept += 1
+            continue
+        if is_protected_clip_weight(key):
+            protected += 1
+            continue
+
+        wf = w.float().cpu()
+        used = clip_convrot_gs_for(int(wf.shape[1]), group_size)
+        if used is not None:
+            if used not in h_cache:
+                h_cache[used] = build_hadamard(used, device="cpu", dtype=torch.float32)
+            w_rot = rotate_weight(wf, h_cache[used], used)
+            q, scale = quantize_int8_channelwise(w_rot)
+            conf = {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": int(used)}
+            converted += 1
+        else:
+            q, scale = quantize_int8_channelwise(wf)
+            conf = {"format": "int8_tensorwise"}
+        sd[key] = q
+        sd[module + ".weight_scale"] = scale
+        sd[module + ".comfy_quant"] = _encode_comfy_quant(conf)
+        quant_meta_layers[module] = dict(conf)
+    return converted, protected, kept
 
 
 def is_protected(module_name: str) -> bool:
@@ -557,6 +629,11 @@ def main():
     if a.bias_correction:
         print(f"bias correction: applied={bias_applied}, no_bias={bias_skipped_no_bias}, "
               f"no_act={bias_skipped_no_act}")
+
+    clip_convrot, clip_prot, clip_kept = quantize_clip_convrot_int8(
+        sd, quant_meta_layers, group_size=int(a.groupsize)
+    )
+    print(f"clip ConvRot INT8: convrot={clip_convrot}, protected={clip_prot}, kept={clip_kept}")
 
     metadata = dict(raw_meta)
     metadata["_quantization_metadata"] = json.dumps(
