@@ -555,62 +555,14 @@ def print_sage2_attn_stats() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _model_fingerprint(model_patcher):
-    """Report weight residency and non-zero counts (meta-safe)."""
-    import comfy.model_management as mm
-    net = getattr(model_patcher, "model", model_patcher)
-    picked = []
-    n_meta = 0
-    n_params = 0
-    n_qt = 0
-    n_int8_raw = 0
-    try:
-        from comfy.quant_ops import QuantizedTensor
-    except Exception:
-        QuantizedTensor = ()
-    for _n, m in net.named_modules():
-        w = getattr(m, "weight", None)
-        if w is None or not hasattr(w, "numel"):
-            continue
-        n_params += 1
-        d = getattr(w, "data", w)
-        if getattr(d, "is_meta", False):
-            n_meta += 1
-        if isinstance(w, QuantizedTensor) or isinstance(d, QuantizedTensor):
-            n_qt += 1
-        elif getattr(d, "dtype", None) == torch.int8:
-            n_int8_raw += 1
-        if getattr(w, "ndim", 0) == 2 and len(picked) < 6:
-            nm = getattr(m, "weight_comfy_model_dtype", None)
-            info = {"shape": tuple(w.shape), "dtype": str(w.dtype),
-                    "is_meta": bool(getattr(w, "is_meta", False)),
-                    "device": str(w.device), "module_dtype": str(nm)}
-            if not info["is_meta"]:
-                with torch.no_grad():
-                    q = d
-                    try:
-                        if hasattr(q, "dequantize"):
-                            f = q.dequantize().float()
-                        else:
-                            f = q.float()
-                        if not getattr(f, "is_meta", False):
-                            info["abs_mean"] = float(f.abs().mean())
-                            info["nonzero"] = int(torch.count_nonzero(f).item())
-                    except Exception as e:
-                        info["err"] = str(e)[:60]
-            picked.append((_n, info))
-    print(f"  [BENCH][fingerprint] weights={n_params} meta={n_meta} QuantizedTensor={n_qt} raw_int8={n_int8_raw} "
-          f"cast_weights_cnt={sum(1 for _, m in net.named_modules() if getattr(m, 'comfy_cast_weights', False))}",
-          flush=True)
-    for nm_, info in picked:
-        print(f"    {nm_}: {info}", flush=True)
-    return picked
+def _guard_nonzero_unet_weights(path: str, label: str, min_ratio: float = 0.5) -> None:
+    """Refuse to benchmark a checkpoint whose UNet 2D float weights are mostly all-zero.
 
-
-def _file_weight_probe(path):
-    """Inspect the safetensors file itself: prefix, tensor count, non-zero of sample 2D weights."""
+    An all-zero UNet produces the same latent regardless of weights, which makes
+    two different broken checkpoints report final-cos = 1.00000 and MSE = 0.
+    """
     from safetensors import safe_open
-    import json as _json
+
     with safe_open(path, framework="pt", device="cpu") as f:
         keys = list(f.keys())
         prefix = ""
@@ -618,9 +570,8 @@ def _file_weight_probe(path):
             if any(k.startswith(cand) for k in keys):
                 prefix = cand
                 break
-        samples = []
-        total_2d = 0
-        nonzero_2d = 0
+        total = 0
+        nonzero = 0
         abs_sum = 0.0
         for k in keys:
             if not k.startswith(prefix) or not k.endswith(".weight"):
@@ -628,21 +579,21 @@ def _file_weight_probe(path):
             t = f.get_tensor(k)
             if t.ndim != 2 or t.dtype not in (torch.float16, torch.bfloat16, torch.float32):
                 continue
-            total_2d += 1
-            nf = t.float()
-            n = int(torch.count_nonzero(nf).item())
+            total += 1
+            tf = t.float()
+            n = int(torch.count_nonzero(tf).item())
             if n > 0:
-                nonzero_2d += 1
-            abs_sum += float(nf.abs().mean())
-            if len(samples) < 5:
-                samples.append((k, tuple(t.shape), n, round(float(nf.abs().mean()), 8)))
-        meta = f.metadata() or {}
-        print(f"  [BENCH][file] {os.path.basename(path)}: keys={len(keys)} unet_prefix={prefix!r} "
-              f"float_2d_weights={total_2d} nonzero_layers={nonzero_2d} "
-              f"mean_abs_avg={(abs_sum / total_2d if total_2d else 0):.6f} "
-              f"has_quant_meta={'_quantization_metadata' in meta}", flush=True)
-        for nm, sh, n, m in samples:
-            print(f"    file {nm}: shape={sh} nonzero={n} abs_mean={m}", flush=True)
+                nonzero += 1
+            abs_sum += float(tf.abs().mean())
+    ratio = (nonzero / total) if total else 0.0
+    print(f"  [BENCH] {label} weight integrity: unet 2D float layers {nonzero}/{total} non-zero "
+          f"({ratio * 100:.1f}%), mean |w| avg {(abs_sum / total if total else 0):.6f}", flush=True)
+    if total > 0 and ratio < min_ratio:
+        raise RuntimeError(
+            f"{label} checkpoint {path} has non-zero weights in only {nonzero}/{total} "
+            f"({ratio * 100:.1f}%) UNet 2D float layers. The checkpoint is damaged, incomplete, "
+            "or has zero-filled tensors - a benchmark on it is meaningless."
+        )
 
 
 def run_trajectory(model, positive, negative, latent, *, seed, steps, cfg,
@@ -741,9 +692,8 @@ def main() -> int:
     saved_argv = _clear_argv_for_comfy()
     try:
         # --- FP16 baseline (ComfyUI ops; INT8 patches only arm INT8 tensors) ---
-        print("[BENCH][file] source safetensors check:")
-        _file_weight_probe(args.fp16)
-        _file_weight_probe(args.int8_path)
+        _guard_nonzero_unet_weights(args.fp16, "FP16 baseline")
+        _guard_nonzero_unet_weights(args.int8_path, "INT8 pack (unquantised layers)", min_ratio=0.2)
 
         print("[FP16] loading checkpoint...")
         fp16, clip, vae = _load_checkpoint(args.fp16)
@@ -757,9 +707,6 @@ def main() -> int:
         )
         positive = clip.encode_from_tokens_scheduled(clip.tokenize(args.prompt))
         negative = clip.encode_from_tokens_scheduled(clip.tokenize(args.negative))
-        # Record fp16 model weight fingerprints + first-forward probe input/output
-        fp16_fp = _model_fingerprint(fp16)
-
         for s in seeds:
             print(f"[FP16] seed {s}")
             t0 = __import__("time").perf_counter()
@@ -769,11 +716,6 @@ def main() -> int:
             )
             times_fp16.append(__import__("time").perf_counter() - t0)
             fp16_runs[s] = (xs, x0s, final.detach().float().cpu())
-            if s == seeds[0] and len(xs) >= 2:
-                print(f"  [BENCH][diag] fp16 step1 x-MSE vs self: {_mse(xs[0], xs[0]):.3e} "
-                      f"step1->step2 x-MSE: {_mse(xs[0], xs[1]):.3e} "
-                      f"x0 step1->step2 MSE: {_mse(x0s[0], x0s[1]):.3e}", flush=True)
-        _model_fingerprint(fp16)
         del fp16, clip, vae
         _hard_free_vram()
         print("  [Offload] FP16 checkpoint unloaded.")
@@ -842,16 +784,6 @@ def main() -> int:
                 )
                 times_int8.append(__import__("time").perf_counter() - t0)
                 int8_runs[s] = (xs, x0s, final.detach().float().cpu())
-                if s == seeds[0] and len(xs) >= 2:
-                    print(f"  [BENCH][diag] int8 step1->step2 x-MSE: {_mse(xs[0], xs[1]):.3e} "
-                          f"x0 step1->step2 MSE: {_mse(x0s[0], x0s[1]):.3e}", flush=True)
-            if seeds[0] in fp16_runs and seeds[0] in int8_runs:
-                _fxs, _fx0s, _ = fp16_runs[seeds[0]]
-                _nxs, _nx0s, _ = int8_runs[seeds[0]]
-                for _i in (0, 1, min(4, len(_fxs) - 1), len(_fxs) - 1):
-                    print(f"  [BENCH][diag] seed {seeds[0]} step {_i + 1}: "
-                          f"x-MSE={_mse(_fxs[_i], _nxs[_i]):.6e} x0-MSE={_mse(_fx0s[_i], _nx0s[_i]):.6e}",
-                          flush=True)
         finally:
             registry.get_implementation = _orig_get_impl
             if args.attention == "sage2":
@@ -859,7 +791,6 @@ def main() -> int:
                 print_sage2_attn_stats()
         print(f"  [BENCH] INT8 linear kernel calls during INT8 trajectories: {int8_linear_calls[0]}",
               flush=True)
-        int8_fp = _model_fingerprint(int8)
         if n_int8_layers > 0 and int8_linear_calls[0] == 0:
             raise RuntimeError(
                 f"Pack has {n_int8_layers} int8_tensorwise layers, but comfy_kitchen "
