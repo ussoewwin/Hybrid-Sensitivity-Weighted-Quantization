@@ -1740,9 +1740,10 @@ def _patch_kitchen_convrot_float32_act_rotate() -> bool:
     #   pooled fp32 257.3 ms | pooled bf16 52.5 ms | bmm 540.3 | allocating 166.5
     # Hadamard entries are +-2^-4 (exact in fp16/bf16); the INT8 activation codes
     # differ from the fp32-rotate result by 0.00011% on average (measured).
-    _ROT_POOL_HSWQ: dict = {}
-
     def _rotate_activation_hswq(x, h, group_size: int):
+        # Allocate a fresh output per call: a shape-keyed shared buffer is
+        # overwritten by every subsequent layer, which breaks any caller that
+        # keeps or replays the rotated tensor (e.g. CUDA graph capture).
         orig_shape = x.shape
         features = orig_shape[-1]
         if features % group_size != 0:
@@ -1751,13 +1752,7 @@ def _patch_kitchen_convrot_float32_act_rotate() -> bool:
         x_grouped = x.reshape(-1, n_groups, group_size)
         if h.dtype != x_grouped.dtype or h.device != x_grouped.device:
             h = h.to(dtype=x_grouped.dtype, device=x_grouped.device)
-        key = (tuple(x_grouped.shape), x_grouped.dtype, str(x_grouped.device))
-        out = _ROT_POOL_HSWQ.get(key)
-        if out is None:
-            out = torch.empty_like(x_grouped)
-            _ROT_POOL_HSWQ[key] = out
-        torch.matmul(x_grouped, h, out=out)
-        return out.reshape(orig_shape)
+        return torch.matmul(x_grouped, h).reshape(orig_shape)
 
     iu._rotate_activation = _rotate_activation_hswq
 

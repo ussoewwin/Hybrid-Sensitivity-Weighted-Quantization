@@ -678,26 +678,78 @@ def main() -> int:
         # --- ConvRot INT8 (patches already applied) ---
         print("[INT8] loading checkpoint...")
         int8, clip8, vae8 = _load_checkpoint(args.int8_path)
-        # Bench-side CUDA-graph replay executor (measured bit-equal, 1.23-1.40x at 1024).
-        try:
-            _hswq_sdxl_graph_executor(int8)
-        except Exception as _exc:  # noqa: BLE001
-            print(f"[HSWQ INT8][SDXL bench graph] arm failed; bench continues eager: {_exc}", flush=True)
+        # Eager execution only: CUDA-graph replay is NOT armed for a quality
+        # benchmark (replay caches the recorded graph, so a mismatched cache key
+        # silently replays stale outputs and produces false cos=1.00000 runs).
+        # Report how many INT8 layers were actually loaded onto the INT8 path.
+        n_int8_layers = 0
+        n_int8_modules = 0
+        for _n, _m in int8.model.named_modules():
+            if not hasattr(_m, "quant_format") or not getattr(_m, "quant_format", None):
+                continue
+            n_int8_modules += 1
+            if _m.quant_format == "int8_tensorwise":
+                n_int8_layers += 1
+        print(f"  [BENCH] INT8 modules loaded (quant_format set): {n_int8_modules} "
+              f"(int8_tensorwise: {n_int8_layers})", flush=True)
+
+        # Encode conditioning through the INT8 model's own CLIP (and keep the
+        # FP16 CLIP conditioning separate, since both models own their encoder).
+        positive8 = clip8.encode_from_tokens_scheduled(clip8.tokenize(args.prompt))
+        negative8 = clip8.encode_from_tokens_scheduled(clip8.tokenize(args.negative))
+
         if args.attention == "sage2":
             apply_sage2_attention()
-        int8_runs = {}
-        for s in seeds:
-            print(f"[INT8] seed {s}")
-            t0 = __import__("time").perf_counter()
-            xs, x0s, final = run_trajectory(
-                int8, positive, negative, latent, seed=s, steps=args.steps,
-                cfg=args.cfg, sampler_name=args.sampler, scheduler=args.scheduler,
-            )
-            times_int8.append(__import__("time").perf_counter() - t0)
-            int8_runs[s] = (xs, x0s, final.detach().float().cpu())
-        if args.attention == "sage2":
-            unset_sage2_attention()
-            print_sage2_attn_stats()
+
+        # Count INT8 kernel executions by wrapping the kitchen backend registry:
+        # every int8_linear call from any entry point (F.linear on QuantizedTensor,
+        # mm/addmm, linear_input_act, ck.int8_linear) resolves one backend implementation
+        # and calls it exactly once. Counting there neither misses nor double-counts.
+        from comfy_kitchen.registry import registry
+
+        _orig_get_impl = registry.get_implementation
+        _impl_cache = {}
+        int8_linear_calls = [0]
+
+        def _counted_impl(func_name, *args, **kwargs):
+            impl = _orig_get_impl(func_name, *args, **kwargs)
+            if func_name not in ("int8_linear", "int8_linear_tiled_weight"):
+                return impl
+            key = (func_name, id(impl))
+            wrapped = _impl_cache.get(key)
+            if wrapped is None:
+                def _make(fn):
+                    def _counted(*a, **kw):
+                        int8_linear_calls[0] += 1
+                        return fn(*a, **kw)
+                    return _counted
+                wrapped = _make(impl)
+                _impl_cache[key] = wrapped
+            return wrapped
+
+        registry.get_implementation = _counted_impl
+        try:
+            int8_runs = {}
+            for s in seeds:
+                print(f"[INT8] seed {s}")
+                t0 = __import__("time").perf_counter()
+                xs, x0s, final = run_trajectory(
+                    int8, positive8, negative8, latent, seed=s, steps=args.steps,
+                    cfg=args.cfg, sampler_name=args.sampler, scheduler=args.scheduler,
+                )
+                times_int8.append(__import__("time").perf_counter() - t0)
+                int8_runs[s] = (xs, x0s, final.detach().float().cpu())
+        finally:
+            registry.get_implementation = _orig_get_impl
+            if args.attention == "sage2":
+                unset_sage2_attention()
+                print_sage2_attn_stats()
+        print(f"  [BENCH] INT8 linear kernel calls during INT8 trajectories: {int8_linear_calls[0]}",
+              flush=True)
+        if n_int8_layers > 0 and int8_linear_calls[0] == 0:
+            raise RuntimeError(
+                f"Pack has {n_int8_layers} int8_tensorwise layers, but comfy_kitchen "
+                "int8_linear was never called during sampling: results would be float fallback.")
         del int8, clip8, vae8
         _hard_free_vram()
     finally:
