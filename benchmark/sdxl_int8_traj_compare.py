@@ -556,49 +556,55 @@ def print_sage2_attn_stats() -> None:
 
 
 def _model_fingerprint(model_patcher):
-    """Small fingerprint of the loaded diffusion weights (to prove whether fp16 and int8 actually differ)."""
+    """Report weight residency and non-zero counts (meta-safe)."""
+    import comfy.model_management as mm
     net = getattr(model_patcher, "model", model_patcher)
-    out = {}
+    picked = []
+    n_meta = 0
+    n_params = 0
+    n_qt = 0
+    n_int8_raw = 0
     try:
         from comfy.quant_ops import QuantizedTensor
     except Exception:
         QuantizedTensor = ()
-    n_qt = 0
-    n_int8_raw = 0
-    n_lin_total = 0
-    for name, m in net.named_modules():
+    for _n, m in net.named_modules():
         w = getattr(m, "weight", None)
         if w is None or not hasattr(w, "numel"):
             continue
-        n_lin_total += 1
-        if isinstance(w, QuantizedTensor) or isinstance(getattr(w, "data", None), QuantizedTensor):
+        n_params += 1
+        d = getattr(w, "data", w)
+        if getattr(d, "is_meta", False):
+            n_meta += 1
+        if isinstance(w, QuantizedTensor) or isinstance(d, QuantizedTensor):
             n_qt += 1
-        elif getattr(w, "dtype", None) == torch.int8:
+        elif getattr(d, "dtype", None) == torch.int8:
             n_int8_raw += 1
-    # pick a few named 2D Linear weights
-    picked = []
-    for name, m in net.named_modules():
-        w = getattr(m, "weight", None)
-        if w is None or not hasattr(w, "numel") or w.numel() == 0:
-            continue
-        if getattr(w, "ndim", 0) == 2 and len(picked) < 5:
-            q = getattr(w, "data", w)
-            try:
-                f = q.dequantize().float() if hasattr(q, "dequantize") else q.float()
-                stat = (float(f.float().abs().mean()), tuple(f.shape), str(getattr(w, "dtype", type(w))))
-            except Exception as e:
-                stat = (float("nan"), str(type(q)), str(e))
-            picked.append((name, stat))
-    out = {
-        "modules_with_weight": n_lin_total,
-        "quantized_tensor_weights": n_qt,
-        "raw_int8_weights": n_int8_raw,
-        "samples": picked,
-    }
-    print(f"  [BENCH][fingerprint] modules={n_lin_total} QuantizedTensor={n_qt} raw_int8={n_int8_raw}", flush=True)
-    for name, st in picked:
-        print(f"    {name}: {st}", flush=True)
-    return out
+        if getattr(w, "ndim", 0) == 2 and len(picked) < 6:
+            nm = getattr(m, "weight_comfy_model_dtype", None)
+            info = {"shape": tuple(w.shape), "dtype": str(w.dtype),
+                    "is_meta": bool(getattr(w, "is_meta", False)),
+                    "device": str(w.device), "module_dtype": str(nm)}
+            if not info["is_meta"]:
+                with torch.no_grad():
+                    q = d
+                    try:
+                        if hasattr(q, "dequantize"):
+                            f = q.dequantize().float()
+                        else:
+                            f = q.float()
+                        if not getattr(f, "is_meta", False):
+                            info["abs_mean"] = float(f.abs().mean())
+                            info["nonzero"] = int(torch.count_nonzero(f).item())
+                    except Exception as e:
+                        info["err"] = str(e)[:60]
+            picked.append((_n, info))
+    print(f"  [BENCH][fingerprint] weights={n_params} meta={n_meta} QuantizedTensor={n_qt} raw_int8={n_int8_raw} "
+          f"cast_weights_cnt={sum(1 for _, m in net.named_modules() if getattr(m, 'comfy_cast_weights', False))}",
+          flush=True)
+    for nm_, info in picked:
+        print(f"    {nm_}: {info}", flush=True)
+    return picked
 
 
 def _first_forward_probe(model_patcher, seed, height, width, ctx, y):
@@ -610,9 +616,16 @@ def _first_forward_probe(model_patcher, seed, height, width, ctx, y):
     g = torch.Generator(device="cpu").manual_seed(seed)
     x = torch.randn((2, 4, height // 8, width // 8), generator=g).to(dev, dtype=torch.float16)
     t = torch.full((2,), 0.5, device=dev, dtype=torch.float32)
-    kwargs = {"c_crossattn": ctx.to(dev)}
+    def _rep(t2, n):
+        t2 = t2.to(dev)
+        if t2.shape[0] == n:
+            return t2
+        if t2.shape[0] == 1:
+            return t2.expand(n, *t2.shape[1:]).contiguous()
+        return t2[:n].contiguous()
+    kwargs = {"c_crossattn": _rep(ctx, x.shape[0])}
     if y is not None:
-        kwargs["y"] = y.to(dev)
+        kwargs["y"] = _rep(y, x.shape[0])
     with torch.no_grad():
         o = inner.apply_model(x, t, **kwargs)
     return o.detach().float().cpu()
@@ -755,6 +768,7 @@ def main() -> int:
                 print(f"  [BENCH][diag] fp16 step1 x-MSE vs self: {_mse(xs[0], xs[0]):.3e} "
                       f"step1->step2 x-MSE: {_mse(xs[0], xs[1]):.3e} "
                       f"x0 step1->step2 MSE: {_mse(x0s[0], x0s[1]):.3e}", flush=True)
+        _model_fingerprint(fp16)
         del fp16, clip, vae
         _hard_free_vram()
         print("  [Offload] FP16 checkpoint unloaded.")
